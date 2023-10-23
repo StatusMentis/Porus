@@ -10,10 +10,10 @@ impl Rules {
         let mvs = Rules::get_all_moves(board);
         if mvs.is_empty() {
             if Rules::is_in_check(board) {
-                // Stalemate
-                return -2;
+                return if board.get_player_turn() == PieceColor::White {1} else {-1};
             }
-            return if board.get_player_turn() == PieceColor::White {1} else {-1};
+            // Stalemate
+            return -2;
         }
         0
     }
@@ -21,7 +21,7 @@ impl Rules {
     pub fn is_in_check(board: &Board) -> bool {
         let king_loc = board.get_piece_loc_by_index(if board.get_player_turn() == PieceColor::White {0u8} else {16u8});
         let (push_mask, cap_mask) = Rules::get_push_capture_masks(board, king_loc);
-        cap_mask.board == 0xFFFFFFFFFFFFFFFF && push_mask.board == 0xFFFFFFFFFFFFFFFF
+        !(cap_mask.board == 0xFFFFFFFFFFFFFFFF && push_mask.board == 0xFFFFFFFFFFFFFFFF)
     }
 
     pub fn get_all_moves(board: &Board) -> Vec<Move> {

@@ -89,7 +89,6 @@ impl MiniMaxGuiPlayer {
 
         if next_moves.is_empty() {
             if Rules::is_in_check(&next) {
-                // Not in check, stalemate
                 return 1.0;
             }
             return 0.0;
