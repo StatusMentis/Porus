@@ -1,0 +1,169 @@
+
+use std::env;
+
+use nannou::{prelude::*, image};
+use nannou::color::rgb_u32;
+
+use crate::board::Board;
+use crate::board_serdes::BoardSerDes;
+use crate::piece::{Piece, PieceColor};
+use crate::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer};
+use crate::rules::Rules;
+
+const WIDTH: usize = 512;
+const HEIGHT: usize = 512;
+
+pub struct GuiBuilder;
+
+struct Model {
+    piece_textures: [Option<wgpu::Texture>; 12],
+    board: Board,
+    white_player: Box<dyn GuiPlayer>,
+    black_player: Box<dyn GuiPlayer>,
+
+    game_done: bool
+}
+
+impl GuiBuilder {
+
+    pub fn make_gui() {
+        env::set_var("RUST_BACKTRACE", "1");
+        nannou::app(Self::model)
+            .update(Self::update)
+            .run();
+    }
+
+    fn model(app: &App) -> Model {
+        let _window = app
+            .new_window()
+            .size(WIDTH as u32, HEIGHT as u32)
+            .view(Self::view)
+            .event(Self::window_event)
+            .build()
+            .unwrap();
+
+        let assets = app.assets_path().unwrap();
+
+        let mut piece_textures: [Option<wgpu::Texture>; 12] = Default::default();
+
+        let filenames: [&str; 12] = [
+            "w_king.png", "w_queen.png", "w_bishop.png", "w_rook.png", "w_knight.png", "w_pawn.png",
+            "b_king.png", "b_queen.png", "b_bishop.png", "b_rook.png", "b_knight.png", "b_pawn.png"];
+        for i in 0..12 {
+            let img_path = assets.join(filenames[i]);
+            let im = image::open(img_path).unwrap();
+            piece_textures[i] = Some(wgpu::Texture::from_image(app, &im));
+        }
+
+        let mut m = Model {
+            piece_textures,
+            //board : Board::from_fen("r1b1k1nr/pp1p1p1p/n3p3/q1p3pQ/3PP3/P1P5/2P2PPP/1RB1KBNR w Kkq - 2 8".to_string()),
+            board : Board::starting_pos(),
+            white_player : Box::new(HumanGuiPlayer::new()),
+            black_player : Box::new(MiniMaxGuiPlayer::new(4)),
+            game_done : false
+        };
+        m.white_player.handle_opponent_board_update(&m.board);
+        m
+    }
+
+    fn update(_app: &App, model: &mut Model, _update: Update) {
+        if model.game_done {
+            return;
+        }
+
+        if model.board.get_player_turn() == PieceColor::White {
+            model.board = model.white_player.get_moved_board(model.board.clone());
+            model.black_player.handle_opponent_board_update(&model.board);
+        } else {
+            model.board = model.black_player.get_moved_board(model.board.clone());
+            model.white_player.handle_opponent_board_update(&model.board);
+        }
+
+        let game_res = Rules::get_has_won(&model.board);
+        if game_res != 0 {
+            model.game_done = true;
+            match game_res {
+                1 => {
+                    println!("Black wins!");
+                },
+                -1 => {
+                    println!("White wins!");
+                },
+                -2 => {
+                    println!("Stalemate!");
+                },
+                _ => {
+
+                }
+            }
+        }
+    }
+
+    fn window_event(app: &App, model: &mut Model, event: WindowEvent) {
+        if model.game_done {
+            return;
+        }
+
+        match event {
+            MousePressed(_button) => {
+                let click_pos = ((app.mouse.position()[0].floor() as i32 + WIDTH as i32 / 2) * 8 / WIDTH as i32,
+                                    (app.mouse.position()[1].floor() as i32 + HEIGHT as i32 / 2) * 8 / HEIGHT as i32);
+                let click_loc = (click_pos.1 * 8 + click_pos.0) as u8;
+
+                if model.board.get_player_turn() == PieceColor::White {
+                    model.white_player.handle_click(&model.board, click_loc)
+                } else {
+                    model.black_player.handle_click(&model.board, click_loc)
+                }
+            },
+            _ => {
+
+            }
+        }
+    }
+
+    fn view(app: &App, model: &Model, frame: Frame){
+        frame.clear(BLACK);
+
+        let draw = app.draw();
+
+        let sq_width = WIDTH / 8;
+        let sq_height = HEIGHT / 8;
+        for x in 0..8 {
+            for y in 0..8 {
+                // dark else light
+                let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0x4a4a4a)} else {Self::hsv_from_hex_rgb(0xa3ffe1)};
+                draw.rect().color(color)
+                    .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
+                        (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
+                    .w_h(sq_width as f32, sq_height as f32);
+
+                let p: Piece = model.board.get_piece_at(x, y);
+                if p.is_none() {
+                    continue;
+                }
+                draw.texture(model.piece_textures[p.get_gui_piece_index()].as_ref().unwrap())
+                    .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
+                        (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
+                    .w_h(0.8 * sq_width as f32, 0.8 * sq_height as f32);
+            }
+        }
+
+        let draw_res = draw.to_frame(app, &frame);
+        if draw_res.is_err() {
+            println!("Draw error");
+        }
+    }
+
+    fn hsv_from_hex_rgb(color: u32) -> Hsv {
+        let color = rgb_u32(color);
+        rgba(
+            color.red as f32 / 255.0,
+            color.green as f32 / 255.0,
+            color.blue as f32 / 255.0,
+            1.0,
+        )
+        .into()
+    }
+}
