@@ -9,9 +9,9 @@ pub fn run_game() {
 
     while Rules::get_has_won(&board) == 0 {
         if board.get_player_turn() == PieceColor::White {
-            board = white_player.get_moved_board(board);
+            (board, _) = white_player.get_moved_board(board);
         } else {
-            board = black_player.get_moved_board(board);
+            (board, _) = black_player.get_moved_board(board);
         }
     }
 }

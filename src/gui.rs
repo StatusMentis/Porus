@@ -18,6 +18,7 @@ pub struct GuiBuilder;
 struct Model {
     piece_textures: [Option<wgpu::Texture>; 12],
     board: Board,
+    highlight_info: [bool; 64],
     white_player: Box<dyn GuiPlayer>,
     black_player: Box<dyn GuiPlayer>,
 
@@ -60,7 +61,8 @@ impl GuiBuilder {
             //board : Board::from_fen("r1b1k1nr/pp1p1p1p/n3p3/q1p3pQ/3PP3/P1P5/2P2PPP/1RB1KBNR w Kkq - 2 8".to_string()),
             board : Board::starting_pos(),
             white_player : Box::new(HumanGuiPlayer::new()),
-            black_player : Box::new(MiniMaxGuiPlayer::new(4)),
+            black_player : Box::new(MiniMaxGuiPlayer::new(3)),
+            highlight_info: [false; 64],
             game_done : false
         };
         m.white_player.handle_opponent_board_update(&m.board);
@@ -73,10 +75,14 @@ impl GuiBuilder {
         }
 
         if model.board.get_player_turn() == PieceColor::White {
-            model.board = model.white_player.get_moved_board(model.board.clone());
+            let (new_board, new_highlight) = model.white_player.get_moved_board(model.board.clone());
+            model.board = new_board;
+            model.highlight_info = new_highlight;
             model.black_player.handle_opponent_board_update(&model.board);
         } else {
-            model.board = model.black_player.get_moved_board(model.board.clone());
+            let (new_board, new_highlight) = model.black_player.get_moved_board(model.board.clone());
+            model.board = new_board;
+            model.highlight_info = new_highlight;
             model.white_player.handle_opponent_board_update(&model.board);
         }
 
@@ -138,6 +144,14 @@ impl GuiBuilder {
                     .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
                         (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
                     .w_h(sq_width as f32, sq_height as f32);
+
+                if model.highlight_info[y * 8 + x] {
+                    let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0xfcba03)} else {Self::hsv_from_hex_rgb(0xffd254)};
+                    draw.rect().color(color)
+                        .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
+                            (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
+                        .w_h(sq_width as f32, sq_height as f32);
+                }
 
                 let p: Piece = model.board.get_piece_at(x, y);
                 if p.is_none() {

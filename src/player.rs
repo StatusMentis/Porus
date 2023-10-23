@@ -5,7 +5,7 @@ use nannou::rand::{Rng, rand};
 use crate::{board::Board, r#move::Move, rules::Rules, piece::PieceColor};
 
 pub trait GuiPlayer {
-    fn get_moved_board(&mut self, board: Board) -> Board;
+    fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]);
 
     fn handle_click(&mut self, board: &Board, click_loc: u8);
 
@@ -19,22 +19,38 @@ pub struct HumanGuiPlayer {
 }
 
 impl HumanGuiPlayer {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         HumanGuiPlayer { piece_ind_selected: None, queued_move: None, moves_list: vec![] }
+    }
+
+    fn get_avail_move_locs(&self, board: &Board) -> [bool; 64] {
+        if self.piece_ind_selected.is_none() {
+            return [false; 64];
+        }
+        let mut move_locs = [false; 64];
+        for mv in &self.moves_list {
+            if mv.moving_piece_index != self.piece_ind_selected.unwrap() {
+                continue;
+            }
+            let move_loc = mv.to_loc_index;
+            move_locs[move_loc as usize] = true;
+        }
+        move_locs
     }
 }
 
 impl GuiPlayer for HumanGuiPlayer {
-    fn get_moved_board(&mut self, board: Board) -> Board {
+    fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]) {
         if self.queued_move.is_none() {
-            return board;
+            return (board.clone(), self.get_avail_move_locs(&board));
         }
         println!("Making move");
         let next_board = board.apply_move(self.queued_move.as_ref().unwrap());
         self.queued_move = None;
         self.piece_ind_selected = None;
         self.moves_list = vec![];
-        next_board
+        (next_board, [false; 64])
     }
 
     fn handle_click(&mut self, board: &Board, click_loc: u8) {
@@ -75,6 +91,7 @@ pub struct MiniMaxGuiPlayer {
 }
 
 impl MiniMaxGuiPlayer {
+    #[allow(dead_code)]
     pub fn new(depth: u8) -> Self {
         MiniMaxGuiPlayer { depth, compute_thread_handle: None }
     }
@@ -89,7 +106,6 @@ impl MiniMaxGuiPlayer {
 
         if next_moves.is_empty() {
             if Rules::is_in_check(&next) {
-                // Not in check, stalemate
                 return 1.0;
             }
             return 0.0;
@@ -137,20 +153,20 @@ impl MiniMaxGuiPlayer {
 }
 
 impl GuiPlayer for MiniMaxGuiPlayer {
-    fn get_moved_board(&mut self, board: Board) -> Board {
+    fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
             let d = self.depth.clone();
             let b = board.clone();
             // Must spawn inner thread and let GUI update complete. Otherwise the window hangs and crashes when complete
             self.compute_thread_handle = Some(thread::spawn(move || MiniMaxGuiPlayer::pick_move(&b, d)));
-            return board;
+            return (board, [false; 64]);
         }
         if self.compute_thread_handle.as_ref().unwrap().is_finished() {
             let mut res_thread = None;
             std::mem::swap(&mut self.compute_thread_handle, &mut res_thread);
-            return res_thread.unwrap().join().unwrap()
+            return (res_thread.unwrap().join().unwrap(), [false; 64])
         }
-        board
+        (board, [false; 64])
     }
 
     fn handle_click(&mut self, _board: &Board, _click_loc: u8) {
