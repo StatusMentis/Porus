@@ -7,7 +7,7 @@ use nannou::color::rgb_u32;
 use crate::board::Board;
 use crate::board_serdes::BoardSerDes;
 use crate::piece::{Piece, PieceColor};
-use crate::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer};
+use crate::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer, ABGuiPlayer};
 use crate::rules::Rules;
 
 const WIDTH: usize = 512;
@@ -22,7 +22,7 @@ struct Model {
     white_player: Box<dyn GuiPlayer>,
     black_player: Box<dyn GuiPlayer>,
 
-    game_done: bool
+    game_done: bool,
 }
 
 impl GuiBuilder {
@@ -60,10 +60,10 @@ impl GuiBuilder {
             piece_textures,
             //board : Board::from_fen("r1b1k1nr/pp1p1p1p/n3p3/q1p3pQ/3PP3/P1P5/2P2PPP/1RB1KBNR w Kkq - 2 8".to_string()),
             board : Board::starting_pos(),
-            white_player : Box::new(HumanGuiPlayer::new()),
-            black_player : Box::new(MiniMaxGuiPlayer::new(3)),
+            white_player : Box::new(ABGuiPlayer::new(5)),
+            black_player : Box::new(HumanGuiPlayer::new()),
             highlight_info: [false; 64],
-            game_done : false
+            game_done : false,
         };
         m.white_player.handle_opponent_board_update(&m.board);
         m
@@ -140,6 +140,8 @@ impl GuiBuilder {
             for y in 0..8 {
                 // dark else light
                 let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0x4a4a4a)} else {Self::hsv_from_hex_rgb(0xa3ffe1)};
+                // let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0x4ec200)} else {Self::hsv_from_hex_rgb(0x76fc1c)};
+                
                 draw.rect().color(color)
                     .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
                         (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
@@ -147,6 +149,7 @@ impl GuiBuilder {
 
                 if model.highlight_info[y * 8 + x] {
                     let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0xfcba03)} else {Self::hsv_from_hex_rgb(0xffd254)};
+                    // let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0xd4cd02)} else {Self::hsv_from_hex_rgb(0xfcf51e)};
                     draw.rect().color(color)
                         .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
                             (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)

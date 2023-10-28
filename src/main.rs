@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use board::Board;
 use board_serdes::BoardSerDes;
-use cli::run_game;
+use cli::compare_ai;
 use gui::GuiBuilder;
 use rules::Rules;
 
@@ -18,9 +18,7 @@ mod r#move;
 mod player;
 
 fn main() {
-    //loop {
-    //    run_game();
-    //}
+    //compare_ai();
     GuiBuilder::make_gui();
     //benchmark();
 }
