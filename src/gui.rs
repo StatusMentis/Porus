@@ -22,7 +22,7 @@ struct Model {
     white_player: Box<dyn GuiPlayer>,
     black_player: Box<dyn GuiPlayer>,
 
-    game_done: bool
+    game_done: bool,
 }
 
 impl GuiBuilder {
@@ -60,10 +60,10 @@ impl GuiBuilder {
             piece_textures,
             //board : Board::from_fen("r1b1k1nr/pp1p1p1p/n3p3/q1p3pQ/3PP3/P1P5/2P2PPP/1RB1KBNR w Kkq - 2 8".to_string()),
             board : Board::starting_pos(),
-            white_player : Box::new(HumanGuiPlayer::new()),
-            black_player : Box::new(ABGuiPlayer::new(4)),
+            white_player : Box::new(ABGuiPlayer::new(5)),
+            black_player : Box::new(HumanGuiPlayer::new()),
             highlight_info: [false; 64],
-            game_done : false
+            game_done : false,
         };
         m.white_player.handle_opponent_board_update(&m.board);
         m

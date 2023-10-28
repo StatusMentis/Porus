@@ -24,7 +24,7 @@ impl HumanGuiPlayer {
         HumanGuiPlayer { piece_ind_selected: None, queued_move: None, moves_list: vec![] }
     }
 
-    fn get_avail_move_locs(&self, board: &Board) -> [bool; 64] {
+    fn get_avail_move_locs(&self) -> [bool; 64] {
         if self.piece_ind_selected.is_none() {
             return [false; 64];
         }
@@ -43,7 +43,7 @@ impl HumanGuiPlayer {
 impl GuiPlayer for HumanGuiPlayer {
     fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]) {
         if self.queued_move.is_none() {
-            return (board.clone(), self.get_avail_move_locs(&board));
+            return (board.clone(), self.get_avail_move_locs());
         }
         println!("Making move");
         let next_board = board.apply_move(self.queued_move.as_ref().unwrap());
@@ -111,6 +111,9 @@ impl MiniMaxGuiPlayer {
             }
             return 0.0;
         }
+        if board.get_halfmove_clock() > 50 {
+            return 0.0;
+        }
 
         let mut downstream_qualities: Vec<f32> = vec![];
         for nmv in next_moves {
@@ -148,7 +151,7 @@ impl MiniMaxGuiPlayer {
 
         
         let next = board.apply_move(&moves[move_sel]);
-        println!("AI spent {:.2?} thinking", turn_start.elapsed());
+        //println!("AI spent {:.2?} thinking", turn_start.elapsed());
         next
     }
 }
@@ -207,6 +210,9 @@ impl ABGuiPlayer {
             }
             return 0.0;
         }
+        if board.get_halfmove_clock() > 50 {
+            return 0.0;
+        }
 
         moves.sort_unstable_by(|mv1, mv2| Self::evaluate_move(board, mv1).cmp(&Self::evaluate_move(board, mv2)).reverse());
 
@@ -223,14 +229,13 @@ impl ABGuiPlayer {
 
     fn evaluate_move(board: &Board, mv: &Move) -> i8 {
         let mut value = 0;
-        if !board.get_piece_at_index(mv.to_loc_index).is_none() {
-            value += 10
+        let taking_piece = board.get_piece_at_index(mv.to_loc_index);
+        let moving_piece = board.get_piece_at_index(board.get_piece_loc_by_index(mv.moving_piece_index));
+        if !taking_piece.is_none() {
+            value += (10.0 * (taking_piece.get_piece_val() - (0.5 * moving_piece.get_piece_val()))).floor() as i8;
         }
         if mv.is_passante {
             value += 5;
-        }
-        if mv.is_left_castle || mv.is_right_castle {
-            value += 1;
         }
         value
     }
@@ -266,7 +271,7 @@ impl ABGuiPlayer {
 
         
         let next = board.apply_move(&moves[move_sel]);
-        println!("AI spent {:.2?} thinking", turn_start.elapsed());
+        //println!("AI spent {:.2?} thinking", turn_start.elapsed());
         next
     }
 }
