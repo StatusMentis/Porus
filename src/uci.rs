@@ -1,0 +1,115 @@
+use std::{sync::mpsc, collections::VecDeque, thread, io::stdin};
+
+mod ai;
+mod engine;
+
+#[allow(unused_imports)]
+use crate::ai::player::{GuiPlayer, ABGuiPlayer};
+use crate::engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move};
+
+
+fn main() {
+    let (command_tx, command_rx): (mpsc::Sender<String>, mpsc::Receiver<String>) = mpsc::channel();
+    let repl_thread = UCIReplThread::new(
+        Box::new(ABGuiPlayer::new(3)),
+        command_rx,
+    );
+    let _ = thread::spawn(|| poll_std_in(command_tx));
+
+    repl_thread.listen();
+}
+
+fn poll_std_in(in_reflect: mpsc::Sender<String>) {
+    loop {
+        let mut buffer = String::new();
+        let _ = stdin().read_line(&mut buffer);
+        let _ = in_reflect.send(buffer);
+    }
+}
+
+struct UCIReplThread {
+    board: Board,
+    player: Box<dyn GuiPlayer + Send>,
+    rx: mpsc::Receiver<String>,
+    stop_tx: Option<mpsc::Sender<bool>>,
+    command_queue: VecDeque<String>,
+}
+
+impl UCIReplThread {
+    pub fn new(player: Box<dyn GuiPlayer + Send>, rx: mpsc::Receiver<String>) -> Self {
+        UCIReplThread { board: Board::starting_pos(), player, rx, stop_tx: None, command_queue: VecDeque::new() }
+    }
+
+    pub fn listen(mut self) {
+        self.setup();
+
+        loop {
+            let recv = self.rx.try_recv();
+            if recv.is_ok() {
+                let msg = recv.unwrap();
+                if msg.as_str().eq("stop") {
+                    if self.stop_tx.is_some() {
+                        let _ = self.stop_tx.as_ref().unwrap().send(true);
+                    }
+                } else {
+                    self.command_queue.push_back(msg);
+                }
+            }
+
+            if !self.player.is_ready() {
+                let (mv, _) = self.player.poll_stoppable_get_move_async(&self.board, None);
+                if mv.is_some() {
+                    println!("bestmove {}", mv.unwrap().to_uci(&self.board));
+                    self.stop_tx = None;
+                }
+                continue;
+            }
+
+
+            if self.command_queue.is_empty() {
+                continue;
+            }
+
+            let command = self.command_queue.pop_front().unwrap();
+            let sep_command: Vec<&str> = if !command.contains(' ') {vec![command.trim()]}
+                else {command.trim().split(' ').collect()};
+            match sep_command[0] {
+                "isready" => {
+                    println!("readyok")
+                },
+                "position" => {
+                    self.board = Board::starting_pos();
+                    for i in 3..sep_command.len() {
+                        let mv = Move::from_uci(sep_command[i].to_string(), &self.board);
+                        self.board = self.board.apply_move(&mv);
+                    }
+                },
+                "go" => {
+                    let (stop_tx, stop_rx): (mpsc::Sender<bool>, mpsc::Receiver<bool>) = mpsc::channel();
+                    self.stop_tx = Some(stop_tx);
+                    let _ = self.player.poll_stoppable_get_move_async(&self.board, Some(stop_rx));
+                },
+                "ucinewgame" => {
+                    // Don't have to do anything for now. Can't reset to startpos because
+                    // this message isn't gauranteed by the standard. 
+                },
+                "stop" => {
+                    // Taken care of separately above
+                },
+                "exit" => {
+                    break;
+                }
+                _ => {
+                    println!("{}", command);
+                    println!("{}", sep_command[0]);
+                    println!("{}", command.contains(' '));
+                }
+            }
+        }
+    }
+
+    fn setup(&self) {
+        println!("id name {}", self.player.get_id());
+        println!("uciok")
+    }
+}

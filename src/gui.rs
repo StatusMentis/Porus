@@ -4,11 +4,18 @@ use std::env;
 use nannou::{prelude::*, image};
 use nannou::color::rgb_u32;
 
-use crate::board::Board;
-use crate::board_serdes::BoardSerDes;
-use crate::piece::{Piece, PieceColor};
-use crate::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer, ABGuiPlayer};
-use crate::rules::Rules;
+mod ai;
+mod engine;
+
+#[allow(unused_imports)]
+use crate::ai::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer, ABGuiPlayer, LocalUciPlayer};
+use crate::engine::{rules::Rules, board::Board, piece::{Piece, PieceColor}, board_serdes::BoardSerDes};
+
+
+fn main() {
+    GuiBuilder::make_gui();
+}
+
 
 const WIDTH: usize = 512;
 const HEIGHT: usize = 512;
@@ -60,12 +67,12 @@ impl GuiBuilder {
             piece_textures,
             //board : Board::from_fen("r1b1k1nr/pp1p1p1p/n3p3/q1p3pQ/3PP3/P1P5/2P2PPP/1RB1KBNR w Kkq - 2 8".to_string()),
             board : Board::starting_pos(),
-            white_player : Box::new(ABGuiPlayer::new(5)),
+            white_player : Box::new(LocalUciPlayer::new("stockfish")),
             black_player : Box::new(HumanGuiPlayer::new()),
             highlight_info: [false; 64],
             game_done : false,
         };
-        m.white_player.handle_opponent_board_update(&m.board);
+        m.white_player.handle_opponent_board_update(&m.board, None);
         m
     }
 
@@ -75,19 +82,25 @@ impl GuiBuilder {
         }
 
         if model.board.get_player_turn() == PieceColor::White {
-            let (new_board, new_highlight) = model.white_player.get_moved_board(model.board.clone());
-            model.board = new_board;
+            let (mv, new_highlight) = model.white_player.poll_get_move_async(&model.board);
+            if mv.is_some() {
+                model.board = model.board.apply_move(mv.as_ref().unwrap());
+                model.black_player.handle_opponent_board_update(&model.board, mv.as_ref());
+            }
             model.highlight_info = new_highlight;
-            model.black_player.handle_opponent_board_update(&model.board);
         } else {
-            let (new_board, new_highlight) = model.black_player.get_moved_board(model.board.clone());
-            model.board = new_board;
+            let (mv, new_highlight) = model.black_player.poll_get_move_async(&model.board);
+            if mv.is_some() {
+                model.board = model.board.apply_move(mv.as_ref().unwrap());
+                model.white_player.handle_opponent_board_update(&model.board, mv.as_ref());
+            }
             model.highlight_info = new_highlight;
-            model.white_player.handle_opponent_board_update(&model.board);
         }
 
         let game_res = Rules::get_has_won(&model.board);
         if game_res != 0 {
+            model.white_player.close();
+            model.black_player.close();
             model.game_done = true;
             match game_res {
                 1 => {

@@ -1,8 +1,9 @@
-use crate::{board::Board, bitboard::BitBoard, piece::{PieceType, Piece, PieceColor}, r#move::Move};
+use crate::engine::{board::Board, bitboard::BitBoard, piece::{PieceType, Piece, PieceColor}, chess_move::Move};
 
 pub struct Rules;
 
 impl Rules {
+    #[allow(dead_code)]
     pub fn get_has_won(board: &Board) -> i8 {
         if board.get_halfmove_clock() > 50 {
             return -2;

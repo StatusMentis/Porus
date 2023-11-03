@@ -1,16 +1,177 @@
-use std::{time::Instant, thread::{JoinHandle, self}, f32::INFINITY};
+use std::{thread::{JoinHandle, self}, sync::mpsc, process::{Stdio, Child}, io::{Write, BufReader, BufRead}};
 
 use nannou::rand::{Rng, rand};
 
-use crate::{board::Board, r#move::Move, rules::Rules, piece::PieceColor};
+use crate::engine::{board::Board, chess_move::Move, rules::Rules, piece::PieceColor, board_serdes::BoardSerDes};
 
 pub trait GuiPlayer {
-    fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]);
+    fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]);
+
+    fn poll_get_move_async(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
+        self.poll_stoppable_get_move_async(board, None)
+    }
+
+    fn poll_stoppable_get_move_async(&mut self, board: &Board, stop_rx: Option<mpsc::Receiver<bool>>)
+        -> (Option<Move>, [bool; 64]);
 
     fn handle_click(&mut self, board: &Board, click_loc: u8);
 
-    fn handle_opponent_board_update(&mut self, board: &Board);
+    fn handle_opponent_board_update(&mut self, board: &Board, mv: Option<&Move>);
+
+    fn is_ready(&self) -> bool;
+
+    fn get_id(&self) -> &str;
+
+    fn close(&mut self);
 }
+
+
+
+
+
+
+
+/*
+    ========== Local UCI Player ==========
+*/
+
+pub struct LocalUciPlayer {
+    child_player_process: Option<Child>,
+    moves_from_start: Vec<Move>,
+    move_response_listener: Option<JoinHandle<(Child, Move)>>,
+}
+
+impl LocalUciPlayer {
+    #[allow(dead_code)]
+    pub fn new(player_bin_loc: &str) -> Self {
+        let child_player = std::process::Command::new(player_bin_loc).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        LocalUciPlayer {
+            child_player_process: Some(child_player),
+            moves_from_start: vec![],
+            move_response_listener: None,
+        }
+    }
+
+    fn listen_for_move(mut child_player_process: Child, board: &Board) -> (Child, Move) {
+        loop {
+            let child_out = child_player_process.stdout.as_mut().unwrap();
+
+            for line in BufReader::new(child_out).lines().enumerate() {
+                let line_buffer = line.1.unwrap();
+                let sep_reply: Vec<&str> = line_buffer.trim().split(' ').collect();
+                if sep_reply[0].eq("bestmove") {
+                    return (child_player_process, Move::from_uci(sep_reply[1].to_string(), board));
+                }
+            }
+            println!("Child crashed");
+            panic!()
+        }
+    }
+
+    fn send_pos_to_child(&mut self) {
+        let mut pos_string = "position startpos".to_string();
+        if self.moves_from_start.is_empty() {
+            let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
+                .write_all((pos_string + "\n").as_bytes());
+            return;
+        }
+        pos_string += " moves";
+        let mut reconstructed_board = Board::starting_pos();
+        for mv in &self.moves_from_start {
+            pos_string += " ";
+            pos_string += mv.to_uci(&reconstructed_board).as_str();
+            reconstructed_board = reconstructed_board.apply_move(mv);
+        }
+
+        let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
+                .write_all((pos_string + "\n").as_bytes());
+    }
+
+    fn start_child_search(&mut self) {
+        let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
+                .write_all("go wtime 20000 btime 20000\n".as_bytes());
+    }
+}
+
+impl GuiPlayer for LocalUciPlayer {
+    fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
+        self.send_pos_to_child();
+        self.start_child_search();
+
+        let mut child_proc = None;
+        std::mem::swap(&mut self.child_player_process, &mut child_proc);
+        let (child_proc, mv) = Self::listen_for_move(child_proc.unwrap(), board);
+        self.child_player_process = Some(child_proc);
+        self.moves_from_start.push(mv.clone());
+        (Some(mv), [false; 64])
+    }
+
+    fn poll_stoppable_get_move_async(&mut self, _board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>)
+            -> (Option<Move>, [bool; 64]) {
+        // Move out to UCI remote trait?
+        // Maybe directly stoppable implementation to tell this to send stop and also to directly
+        // stop other player types without a channel
+        todo!()
+    }
+
+    fn poll_get_move_async(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
+        if self.move_response_listener.is_none() {
+
+            self.send_pos_to_child();
+            self.start_child_search();
+
+            let mut child_proc = None;
+            std::mem::swap(&mut self.child_player_process, &mut child_proc);
+            let b = board.clone();
+            self.move_response_listener = Some(thread::spawn(move || Self::listen_for_move(child_proc.unwrap(), &b)));
+            return (None, [false; 64]);
+        }
+        if self.move_response_listener.as_ref().unwrap().is_finished() {
+            let mut res_thread = None;
+            std::mem::swap(&mut self.move_response_listener, &mut res_thread);
+            let (child_proc, mv) = res_thread.unwrap().join().unwrap();
+            self.child_player_process = Some(child_proc);
+            self.moves_from_start.push(mv.clone());
+            return (Some(mv), [false; 64]);
+        }
+        (None, [false; 64])
+    }
+
+    fn handle_click(&mut self, _board: &Board, _click_loc: u8) {
+        
+    }
+
+    fn handle_opponent_board_update(&mut self, _board: &Board, mv: Option<&Move>) {
+        if mv.is_some() {
+            self.moves_from_start.push(mv.unwrap().clone());
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        // Move out to UCI remote trait?
+        todo!()
+    }
+
+    fn get_id(&self) -> &str {
+        // Move out to UCI remote trait?
+        todo!()
+    }
+
+    fn close(&mut self) {
+        let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
+                .write_all("exit\n".as_bytes());
+    }
+}
+
+
+
+
+
+
+
+/*
+    ========== Human Player ==========
+*/
 
 pub struct HumanGuiPlayer {
     piece_ind_selected: Option<u8>,
@@ -41,16 +202,19 @@ impl HumanGuiPlayer {
 }
 
 impl GuiPlayer for HumanGuiPlayer {
-    fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]) {
+    fn get_move(&mut self, _board: &Board) -> (Option<Move>, [bool; 64]) {
+        (None, [false; 64])
+    }
+
+    fn poll_stoppable_get_move_async(&mut self, _board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>) -> (Option<Move>, [bool; 64]) {
         if self.queued_move.is_none() {
-            return (board.clone(), self.get_avail_move_locs());
+            return (None, self.get_avail_move_locs());
         }
-        println!("Making move");
-        let next_board = board.apply_move(self.queued_move.as_ref().unwrap());
+        let mv = self.queued_move.as_ref().unwrap().clone();
         self.queued_move = None;
         self.piece_ind_selected = None;
         self.moves_list = vec![];
-        (next_board, [false; 64])
+        (Some(mv), [false; 64])
     }
 
     fn handle_click(&mut self, board: &Board, click_loc: u8) {
@@ -58,28 +222,42 @@ impl GuiPlayer for HumanGuiPlayer {
         let clicked_piece = board.get_piece_at_index(click_loc);
 
         if clicked_piece.get_color() == board.get_player_turn() && !clicked_piece.is_none() {
-            println!("Selecting piece");
             self.piece_ind_selected = Some(clicked_piece_ind);
             return;
         }
 
         if self.piece_ind_selected.is_none() {
-            println!("No piece selected");
             return;
         }
 
         for mv in &self.moves_list {
             if mv.moving_piece_index == self.piece_ind_selected.unwrap() && mv.to_loc_index == click_loc {
-                println!("Queueing move");
                 self.queued_move = Some(*mv);
             }
         }
     }
 
-    fn handle_opponent_board_update(&mut self, board: &Board) {
+    fn handle_opponent_board_update(&mut self, board: &Board, _mv: Option<&Move>) {
         self.moves_list = Rules::get_all_moves(board);
     }
+
+    fn get_id(&self) -> &str {
+        "Human Player"
+    }
+
+    fn is_ready(&self) -> bool {
+        true
+    }
+
+    fn close(&mut self) {
+        
+    }
 }
+
+
+
+
+
 
 
 /*
@@ -88,7 +266,7 @@ impl GuiPlayer for HumanGuiPlayer {
 
 pub struct MiniMaxGuiPlayer {
     depth: u8,
-    compute_thread_handle: Option<JoinHandle<Board>>
+    compute_thread_handle: Option<JoinHandle<Move>>
 }
 
 impl MiniMaxGuiPlayer {
@@ -128,9 +306,7 @@ impl MiniMaxGuiPlayer {
         if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
     }
 
-    fn pick_move(board: &Board, depth: u8) -> Board {
-        let turn_start = Instant::now();
-
+    fn pick_move(board: &Board, depth: u8) -> Move {
         let mut move_qualities: Vec<f32> = vec![];
         let moves: Vec<Move> = Rules::get_all_moves(&board);
         for mv in &moves {
@@ -149,50 +325,70 @@ impl MiniMaxGuiPlayer {
         let mut rng = rand::thread_rng();
         let move_sel: usize = max_move.0[rng.gen_range(0..max_move.0.len())];
 
-        
-        let next = board.apply_move(&moves[move_sel]);
         //println!("AI spent {:.2?} thinking", turn_start.elapsed());
-        next
+        moves[move_sel]
     }
 }
 
 impl GuiPlayer for MiniMaxGuiPlayer {
-    fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]) {
+    fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
+        (Some(Self::pick_move(board, self.depth)), [false; 64])
+    }
+
+    fn poll_stoppable_get_move_async(&mut self, board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>) -> (Option<Move>, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
             let d = self.depth.clone();
             let b = board.clone();
             // Must spawn inner thread and let GUI update complete. Otherwise the window hangs and crashes when complete
             self.compute_thread_handle = Some(thread::spawn(move || Self::pick_move(&b, d)));
-            return (board, [false; 64]);
+            return (None, [false; 64]);
         }
         if self.compute_thread_handle.as_ref().unwrap().is_finished() {
             let mut res_thread = None;
             std::mem::swap(&mut self.compute_thread_handle, &mut res_thread);
-            return (res_thread.unwrap().join().unwrap(), [false; 64])
+            return (Some(res_thread.unwrap().join().unwrap()), [false; 64])
         }
-        (board, [false; 64])
+        (None, [false; 64])
     }
 
     fn handle_click(&mut self, _board: &Board, _click_loc: u8) {
         
     }
 
-    fn handle_opponent_board_update(&mut self, _board: &Board) {
+    fn handle_opponent_board_update(&mut self, _board: &Board, _mv: Option<&Move>) {
 
+    }
+
+    fn get_id(&self) -> &str {
+        "Minimax v1.0"
+    }
+
+    fn is_ready(&self) -> bool {
+        self.compute_thread_handle.is_none()
+    }
+
+    fn close(&mut self) {
+        
     }
 }
 
 
+
+
+
+
+
 /*
-    ====== Alpha/Beta Pruning ======
+    ========== Alpha/Beta Pruning ==========
 */
 
 pub struct ABGuiPlayer {
     depth: u8,
-    compute_thread_handle: Option<JoinHandle<Board>>
+    compute_thread_handle: Option<JoinHandle<Move>>
 }
 
 impl ABGuiPlayer {
+    #[allow(dead_code)]
     pub fn new(depth: u8) -> Self {
         return ABGuiPlayer { depth, compute_thread_handle: None }
     }
@@ -245,9 +441,7 @@ impl ABGuiPlayer {
         if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
     }
 
-    fn pick_move(board: &Board, depth: u8) -> Board {
-        let turn_start = Instant::now();
-
+    fn pick_move(board: &Board, depth: u8) -> Move {
         let mut move_qualities: Vec<f32> = vec![];
         let mut moves: Vec<Move> = Rules::get_all_moves(&board);
         moves.sort_unstable_by(|mv1, mv2| Self::evaluate_move(board, mv1).cmp(&Self::evaluate_move(board, mv2)).reverse());
@@ -269,35 +463,49 @@ impl ABGuiPlayer {
         let mut rng = rand::thread_rng();
         let move_sel: usize = max_move.0[rng.gen_range(0..max_move.0.len())];
 
-        
-        let next = board.apply_move(&moves[move_sel]);
         //println!("AI spent {:.2?} thinking", turn_start.elapsed());
-        next
+        moves[move_sel]
     }
 }
 
 impl GuiPlayer for ABGuiPlayer {
-    fn get_moved_board(&mut self, board: Board) -> (Board, [bool; 64]) {
+    fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
+        (Some(Self::pick_move(board, self.depth)), [false; 64])
+    }
+
+    fn poll_stoppable_get_move_async(&mut self, board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>) -> (Option<Move>, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
             let d = self.depth.clone();
             let b = board.clone();
             // Must spawn inner thread and let GUI update complete. Otherwise the window hangs and crashes when complete
             self.compute_thread_handle = Some(thread::spawn(move || Self::pick_move(&b, d)));
-            return (board, [false; 64]);
+            return (None, [false; 64]);
         }
         if self.compute_thread_handle.as_ref().unwrap().is_finished() {
             let mut res_thread = None;
             std::mem::swap(&mut self.compute_thread_handle, &mut res_thread);
-            return (res_thread.unwrap().join().unwrap(), [false; 64])
+            return (Some(res_thread.unwrap().join().unwrap()), [false; 64])
         }
-        (board, [false; 64])
+        (None, [false; 64])
     }
 
     fn handle_click(&mut self, _board: &Board, _click_loc: u8) {
         
     }
 
-    fn handle_opponent_board_update(&mut self, _board: &Board) {
+    fn handle_opponent_board_update(&mut self, _board: &Board, _mv: Option<&Move>) {
+        
+    }
+
+    fn get_id(&self) -> &str {
+        "Alpha-Beta Pruning v1.0"
+    }
+
+    fn is_ready(&self) -> bool {
+        self.compute_thread_handle.is_none()
+    }
+
+    fn close(&mut self) {
         
     }
 }

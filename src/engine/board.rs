@@ -1,7 +1,7 @@
 
 use std::collections::HashSet;
 
-use crate::{bitboard::BitBoard, piece::{Piece, PieceColor, PieceType}, rules::Rules, r#move::Move};
+use crate::engine::{bitboard::BitBoard, piece::{Piece, PieceColor, PieceType}, rules::Rules, chess_move::Move};
 
 pub struct Board {
     // 64 Bytes
@@ -153,6 +153,17 @@ impl Board {
 
     pub fn get_fullmove_clock(&self) -> u16 {
         self.fullmove_clock
+    }
+
+    pub fn loc_to_rank_file(loc: u8) -> String {
+        let (x, y) = (loc % 8, loc / 8);
+        let rank = (('a' as u8) + x) as char;
+        rank.to_string() + (y + 1).to_string().as_str()
+    }
+
+    pub fn rank_file_to_loc(rank_file: String) -> u8 {
+        let rf_string: Vec<char> = rank_file.chars().collect();
+        ((rf_string[0] as u8) - ('a' as u8)) + ((rf_string[1].to_digit(10).unwrap() as u8) - 1) * 8
     }
 
     pub fn apply_move(&self, mv: &Move) -> Self {
