@@ -140,9 +140,7 @@ impl UCIReplThread {
                     break;
                 }
                 _ => {
-                    println!("{}", command);
-                    println!("{}", sep_command[0]);
-                    println!("{}", command.contains(' '));
+                    eprintln!("Unexpected command: \"{}\"", command);
                 }
             }
         }
