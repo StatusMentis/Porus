@@ -170,9 +170,19 @@ impl BoardSerDes for Board {
         let passantable = if split_fen[3].len() == 1 {64} else {
             Board::rank_file_to_loc(split_fen[3].to_string())};
 
-        let halfmove_clock = split_fen[4].parse::<u8>().unwrap();
+        let halfmove_clock;
+        if split_fen.len() < 5 {
+            halfmove_clock = 0;
+        } else {
+            halfmove_clock = split_fen[4].parse::<u8>().unwrap();
+        }
 
-        let fullmove_clock = split_fen[5].parse::<u16>().unwrap();
+        let fullmove_clock;
+        if split_fen.len() < 6 {
+            fullmove_clock = 0;
+        } else {
+            fullmove_clock = split_fen[5].parse::<u16>().unwrap();
+        }
 
         Board::new(board, piece_loc, passantable, castle_rights, halfmove_clock, fullmove_clock, white_turn)
     }
