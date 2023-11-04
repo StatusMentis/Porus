@@ -18,6 +18,8 @@ pub trait GuiPlayer {
 
     fn handle_opponent_board_update(&mut self, board: &Board, mv: Option<&Move>);
 
+    fn set_player_time(&mut self, remaining_time: u32);
+
     fn is_ready(&self) -> bool;
 
     fn get_id(&self) -> &str;
@@ -39,16 +41,19 @@ pub struct LocalUciPlayer {
     child_player_process: Option<Child>,
     moves_from_start: Vec<Move>,
     move_response_listener: Option<JoinHandle<(Child, Move)>>,
+    player_time: u32,
 }
 
 impl LocalUciPlayer {
     #[allow(dead_code)]
     pub fn new(player_bin_loc: &str) -> Self {
-        let child_player = std::process::Command::new(player_bin_loc).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let child_player = std::process::Command::new(player_bin_loc)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         LocalUciPlayer {
             child_player_process: Some(child_player),
             moves_from_start: vec![],
             move_response_listener: None,
+            player_time: 12500,
         }
     }
 
@@ -88,8 +93,12 @@ impl LocalUciPlayer {
     }
 
     fn start_child_search(&mut self) {
+        let mut go_command = "go wtime ".to_string();
+        go_command += self.player_time.to_string().as_str();
+        go_command += " btime ";
+        go_command += self.player_time.to_string().as_str();
         let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
-                .write_all("go wtime 20000 btime 20000\n".as_bytes());
+                .write_all((go_command + "\n").as_bytes());
     }
 }
 
@@ -123,7 +132,8 @@ impl GuiPlayer for LocalUciPlayer {
             let mut child_proc = None;
             std::mem::swap(&mut self.child_player_process, &mut child_proc);
             let b = board.clone();
-            self.move_response_listener = Some(thread::spawn(move || Self::listen_for_move(child_proc.unwrap(), &b)));
+            self.move_response_listener = Some(thread::spawn(move
+                || Self::listen_for_move(child_proc.unwrap(), &b)));
             return (None, [false; 64]);
         }
         if self.move_response_listener.as_ref().unwrap().is_finished() {
@@ -160,6 +170,10 @@ impl GuiPlayer for LocalUciPlayer {
     fn close(&mut self) {
         let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
                 .write_all("exit\n".as_bytes());
+    }
+
+    fn set_player_time(&mut self, remaining_time: u32) {
+        self.player_time = remaining_time;
     }
 }
 
@@ -206,7 +220,8 @@ impl GuiPlayer for HumanGuiPlayer {
         (None, [false; 64])
     }
 
-    fn poll_stoppable_get_move_async(&mut self, _board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>) -> (Option<Move>, [bool; 64]) {
+    fn poll_stoppable_get_move_async(&mut self, _board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>)
+            -> (Option<Move>, [bool; 64]) {
         if self.queued_move.is_none() {
             return (None, self.get_avail_move_locs());
         }
@@ -252,6 +267,10 @@ impl GuiPlayer for HumanGuiPlayer {
     fn close(&mut self) {
         
     }
+
+    fn set_player_time(&mut self, _remaining_time: u32) {
+
+    }
 }
 
 
@@ -265,14 +284,24 @@ impl GuiPlayer for HumanGuiPlayer {
 */
 
 pub struct MiniMaxGuiPlayer {
-    depth: u8,
+    remaining_time: u32,
     compute_thread_handle: Option<JoinHandle<Move>>
 }
 
 impl MiniMaxGuiPlayer {
     #[allow(dead_code)]
-    pub fn new(depth: u8) -> Self {
-        MiniMaxGuiPlayer { depth, compute_thread_handle: None }
+    pub fn new() -> Self {
+        MiniMaxGuiPlayer { remaining_time: 12500, compute_thread_handle: None }
+    }
+
+    fn get_depth_from_time(time: u32) -> u8 {
+        let move_time = time / 25;
+        if move_time < 100 {
+            return 2;
+        } else if move_time < 3000 {
+            return 3;
+        }
+        return 4;
     }
 
     fn rollout_move(board: &Board, mv: &Move, depth: u8) -> f32 {
@@ -332,14 +361,14 @@ impl MiniMaxGuiPlayer {
 
 impl GuiPlayer for MiniMaxGuiPlayer {
     fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
-        (Some(Self::pick_move(board, self.depth)), [false; 64])
+        (Some(Self::pick_move(board, Self::get_depth_from_time(self.remaining_time))), [false; 64])
     }
 
-    fn poll_stoppable_get_move_async(&mut self, board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>) -> (Option<Move>, [bool; 64]) {
+    fn poll_stoppable_get_move_async(&mut self, board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>)
+            -> (Option<Move>, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
-            let d = self.depth.clone();
+            let d = Self::get_depth_from_time(self.remaining_time);
             let b = board.clone();
-            // Must spawn inner thread and let GUI update complete. Otherwise the window hangs and crashes when complete
             self.compute_thread_handle = Some(thread::spawn(move || Self::pick_move(&b, d)));
             return (None, [false; 64]);
         }
@@ -370,6 +399,10 @@ impl GuiPlayer for MiniMaxGuiPlayer {
     fn close(&mut self) {
         
     }
+
+    fn set_player_time(&mut self, remaining_time: u32) {
+        self.remaining_time = remaining_time;
+    }
 }
 
 
@@ -383,14 +416,24 @@ impl GuiPlayer for MiniMaxGuiPlayer {
 */
 
 pub struct ABGuiPlayer {
-    depth: u8,
+    remaining_time: u32,
     compute_thread_handle: Option<JoinHandle<Move>>
 }
 
 impl ABGuiPlayer {
     #[allow(dead_code)]
-    pub fn new(depth: u8) -> Self {
-        return ABGuiPlayer { depth, compute_thread_handle: None }
+    pub fn new() -> Self {
+        return ABGuiPlayer { remaining_time: 12500, compute_thread_handle: None }
+    }
+
+    fn get_depth_from_time(time: u32) -> u8 {
+        let move_time = time / 25;
+        if move_time < 150 {
+            return 3;
+        } else if move_time < 10000 {
+            return 4;
+        }
+        return 5;
     }
 
     fn alpha_beta(board: &Board, depth: u8, mut alpha: f32, beta: f32) -> f32 {
@@ -410,11 +453,13 @@ impl ABGuiPlayer {
             return 0.0;
         }
 
-        moves.sort_unstable_by(|mv1, mv2| Self::evaluate_move(board, mv1).cmp(&Self::evaluate_move(board, mv2)).reverse());
+        moves.sort_unstable_by(|mv1, mv2| Self::evaluate_move(board, mv1)
+            .cmp(&Self::evaluate_move(board, mv2)).reverse());
 
         let mut value = f32::NEG_INFINITY;
         for mv in moves {
-            value = value.max(-1.0 * Self::alpha_beta(&board.apply_move(&mv), depth - 1, -1.0 * beta, -1.0 * alpha));
+            value = value.max(-1.0 * Self::alpha_beta(
+                &board.apply_move(&mv), depth - 1, -1.0 * beta, -1.0 * alpha));
             alpha = alpha.max(value);
             if alpha > beta {
                 break;
@@ -444,7 +489,8 @@ impl ABGuiPlayer {
     fn pick_move(board: &Board, depth: u8) -> Move {
         let mut move_qualities: Vec<f32> = vec![];
         let mut moves: Vec<Move> = Rules::get_all_moves(&board);
-        moves.sort_unstable_by(|mv1, mv2| Self::evaluate_move(board, mv1).cmp(&Self::evaluate_move(board, mv2)).reverse());
+        moves.sort_unstable_by(|mv1, mv2| Self::evaluate_move(board, mv1)
+            .cmp(&Self::evaluate_move(board, mv2)).reverse());
         let mut alpha = f32::NEG_INFINITY;
         for mv in &moves {
             move_qualities.push(-1.0 * Self::alpha_beta(&board.apply_move(mv), depth, alpha, f32::INFINITY));
@@ -470,14 +516,14 @@ impl ABGuiPlayer {
 
 impl GuiPlayer for ABGuiPlayer {
     fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
-        (Some(Self::pick_move(board, self.depth)), [false; 64])
+        (Some(Self::pick_move(board, Self::get_depth_from_time(self.remaining_time))), [false; 64])
     }
 
-    fn poll_stoppable_get_move_async(&mut self, board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>) -> (Option<Move>, [bool; 64]) {
+    fn poll_stoppable_get_move_async(&mut self, board: &Board, _stop_rx: Option<mpsc::Receiver<bool>>)
+            -> (Option<Move>, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
-            let d = self.depth.clone();
+            let d = Self::get_depth_from_time(self.remaining_time);
             let b = board.clone();
-            // Must spawn inner thread and let GUI update complete. Otherwise the window hangs and crashes when complete
             self.compute_thread_handle = Some(thread::spawn(move || Self::pick_move(&b, d)));
             return (None, [false; 64]);
         }
@@ -507,5 +553,9 @@ impl GuiPlayer for ABGuiPlayer {
 
     fn close(&mut self) {
         
+    }
+
+    fn set_player_time(&mut self, remaining_time: u32) {
+        self.remaining_time = remaining_time;
     }
 }

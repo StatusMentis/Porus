@@ -3,6 +3,8 @@ use std::{sync::mpsc, collections::VecDeque, thread, io::stdin};
 mod ai;
 mod engine;
 
+use engine::piece::PieceColor;
+
 #[allow(unused_imports)]
 use crate::ai::player::{GuiPlayer, ABGuiPlayer};
 use crate::engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move};
@@ -11,7 +13,7 @@ use crate::engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move};
 fn main() {
     let (command_tx, command_rx): (mpsc::Sender<String>, mpsc::Receiver<String>) = mpsc::channel();
     let repl_thread = UCIReplThread::new(
-        Box::new(ABGuiPlayer::new(3)),
+        Box::new(ABGuiPlayer::new()),
         command_rx,
     );
     let _ = thread::spawn(|| poll_std_in(command_tx));
@@ -78,8 +80,25 @@ impl UCIReplThread {
                     println!("readyok")
                 },
                 "position" => {
-                    self.board = Board::starting_pos();
-                    for i in 3..sep_command.len() {
+                    let mut moves_list_start;
+                    if sep_command[1].eq("fen") {
+                        let mut fen_string = sep_command[2].to_string();
+                        moves_list_start = sep_command.len();
+                        for i in 3..sep_command.len() {
+                            if sep_command[i].eq("moves") {
+                                moves_list_start = i + 1;
+                                break;
+                            }
+                            fen_string += " ";
+                            fen_string += sep_command[i];
+                        }
+                        println!("Loading from fen string: \"{}\"", fen_string);
+                        self.board = Board::from_fen(fen_string);
+                    } else {
+                        self.board = Board::starting_pos();
+                        moves_list_start = 3;
+                    }
+                    for i in moves_list_start..sep_command.len() {
                         let mv = Move::from_uci(sep_command[i].to_string(), &self.board);
                         self.board = self.board.apply_move(&mv);
                     }
@@ -87,6 +106,27 @@ impl UCIReplThread {
                 "go" => {
                     let (stop_tx, stop_rx): (mpsc::Sender<bool>, mpsc::Receiver<bool>) = mpsc::channel();
                     self.stop_tx = Some(stop_tx);
+                    if self.board.get_player_turn() == PieceColor::White {
+                        for i in 1..sep_command.len() {
+                            if sep_command[i].eq("wtime") {
+                                let time_ms = sep_command[i+1].parse::<u32>().unwrap();
+                                self.player.set_player_time(time_ms);
+                            } else if sep_command[i].eq("movetime") {
+                                let time_ms = 8 * sep_command[i+1].parse::<u32>().unwrap();
+                                self.player.set_player_time(time_ms);
+                            }
+                        }
+                    } else {
+                        for i in 1..sep_command.len() {
+                            if sep_command[i].eq("btime") {
+                                let time_ms = sep_command[i+1].parse::<u32>().unwrap();
+                                self.player.set_player_time(time_ms);
+                            } else if sep_command[i].eq("movetime") {
+                                let time_ms = 8 * sep_command[i+1].parse::<u32>().unwrap();
+                                self.player.set_player_time(time_ms);
+                            }
+                        }
+                    }
                     let _ = self.player.poll_stoppable_get_move_async(&self.board, Some(stop_rx));
                 },
                 "ucinewgame" => {
