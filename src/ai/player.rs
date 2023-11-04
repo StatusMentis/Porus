@@ -48,7 +48,7 @@ impl LocalUciPlayer {
     #[allow(dead_code)]
     pub fn new(player_bin_loc: &str) -> Self {
         let child_player = std::process::Command::new(player_bin_loc)
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         LocalUciPlayer {
             child_player_process: Some(child_player),
             moves_from_start: vec![],
@@ -67,6 +67,15 @@ impl LocalUciPlayer {
                 if sep_reply[0].eq("bestmove") {
                     return (child_player_process, Move::from_uci(sep_reply[1].to_string(), board));
                 }
+            }
+
+            let child_err = child_player_process.stderr.as_mut().unwrap();
+            for line in BufReader::new(child_err).lines().take(200) {
+                let err = line.unwrap();
+                if err.len() == 0 {
+                    continue;
+                }
+                println!("Child player error: {}", err);
             }
             println!("Child crashed");
             panic!()
