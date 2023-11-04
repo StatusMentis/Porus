@@ -169,7 +169,7 @@ impl GuiPlayer for LocalUciPlayer {
 
     fn close(&mut self) {
         let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
-                .write_all("exit\n".as_bytes());
+                .write_all("quit\n".as_bytes());
     }
 
     fn set_player_time(&mut self, remaining_time: u32) {

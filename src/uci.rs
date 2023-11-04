@@ -136,7 +136,7 @@ impl UCIReplThread {
                 "stop" => {
                     // Taken care of separately above
                 },
-                "exit" => {
+                "quit" => {
                     break;
                 }
                 _ => {
