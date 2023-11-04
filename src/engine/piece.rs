@@ -76,6 +76,7 @@ impl Piece {
         return self.id == 0;
     }
 
+    #[allow(dead_code)]
     pub fn get_gui_piece_index(&self) -> usize {
         let ind = if self.id > 7 {6} else {0};
         (ind + (self.id & 0b00000111) - 1) as usize

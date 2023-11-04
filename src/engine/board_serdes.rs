@@ -1,5 +1,5 @@
 
-use crate::{board::Board, piece::{Piece, PieceType, PieceColor}};
+use crate::engine::{board::Board, piece::{Piece, PieceType, PieceColor}};
 
 
 
@@ -167,17 +167,14 @@ impl BoardSerDes for Board {
         }
 
 
-        let passant_entry: Vec<char> = split_fen[3].chars().collect();
-        let passantable = if passant_entry.len() == 1 {64} else {
-            ((passant_entry[0] as u8) - ('a' as u8)) + ((passant_entry[1].to_digit(10).unwrap() as u8) - 1) * 8};
+        let passantable = if split_fen[3].len() == 1 {64} else {
+            Board::rank_file_to_loc(split_fen[3].to_string())};
 
         let halfmove_clock = split_fen[4].parse::<u8>().unwrap();
 
         let fullmove_clock = split_fen[5].parse::<u16>().unwrap();
 
         Board::new(board, piece_loc, passantable, castle_rights, halfmove_clock, fullmove_clock, white_turn)
-
-        // TODO: Setup attacking bitboards
     }
 
     fn to_fen(&self) -> String {

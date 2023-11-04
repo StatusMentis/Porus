@@ -11,3 +11,15 @@ nannou = "0.18.1"
 [profile.release-with-debug]
 inherits = "release"
 debug = true
+
+[[bin]]
+name = "gui"
+path = "src/gui.rs"
+
+[[bin]]
+name = "cli"
+path = "src/cli.rs"
+
+[[bin]]
+name = "uci"
+path = "src/uci.rs"

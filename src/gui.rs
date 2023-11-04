@@ -1,17 +1,25 @@
 
 use std::env;
+use std::time::Instant;
 
 use nannou::{prelude::*, image};
 use nannou::color::rgb_u32;
 
-use crate::board::Board;
-use crate::board_serdes::BoardSerDes;
-use crate::piece::{Piece, PieceColor};
-use crate::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer, ABGuiPlayer};
-use crate::rules::Rules;
+mod ai;
+mod engine;
 
-const WIDTH: usize = 512;
-const HEIGHT: usize = 512;
+#[allow(unused_imports)]
+use crate::ai::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer, ABGuiPlayer, LocalUciPlayer};
+use crate::engine::{rules::Rules, board::Board, piece::{Piece, PieceColor}, board_serdes::BoardSerDes};
+
+
+fn main() {
+    GuiBuilder::make_gui();
+}
+
+
+const WIDTH: usize = 720;
+const HEIGHT: usize = 720;
 
 pub struct GuiBuilder;
 
@@ -21,6 +29,10 @@ struct Model {
     highlight_info: [bool; 64],
     white_player: Box<dyn GuiPlayer>,
     black_player: Box<dyn GuiPlayer>,
+
+    w_time: u32,
+    b_time: u32,
+    move_timer: Instant,
 
     game_done: bool,
 }
@@ -58,14 +70,20 @@ impl GuiBuilder {
 
         let mut m = Model {
             piece_textures,
-            //board : Board::from_fen("r1b1k1nr/pp1p1p1p/n3p3/q1p3pQ/3PP3/P1P5/2P2PPP/1RB1KBNR w Kkq - 2 8".to_string()),
+            //board : Board::from_fen("8/8/3k4/8/8/3K4/8/8 w - - 2 8".to_string()),
             board : Board::starting_pos(),
-            white_player : Box::new(ABGuiPlayer::new(5)),
-            black_player : Box::new(HumanGuiPlayer::new()),
+            white_player : Box::new(HumanGuiPlayer::new()),
+            black_player : Box::new(LocalUciPlayer::new("/usr/local/bin/ABUciClient/uci")),
             highlight_info: [false; 64],
             game_done : false,
+
+            w_time: 125000,
+            b_time: 125000,
+            move_timer: Instant::now(),
         };
-        m.white_player.handle_opponent_board_update(&m.board);
+        m.white_player.handle_opponent_board_update(&m.board, None);
+        m.white_player.set_player_time(m.w_time);
+        m.black_player.set_player_time(m.b_time);
         m
     }
 
@@ -75,33 +93,61 @@ impl GuiBuilder {
         }
 
         if model.board.get_player_turn() == PieceColor::White {
-            let (new_board, new_highlight) = model.white_player.get_moved_board(model.board.clone());
-            model.board = new_board;
+            let (mv, new_highlight) = model.white_player.poll_get_move_async(&model.board);
+            if mv.is_some() {
+                model.board = model.board.apply_move(mv.as_ref().unwrap());
+                model.black_player.handle_opponent_board_update(&model.board, mv.as_ref());
+
+                let m_time = model.move_timer.elapsed().as_millis() as u32;
+                if m_time > model.w_time {
+                    Self::handle_game_end(model, 1);
+                    return;
+                }
+                model.w_time -= m_time;
+                model.white_player.set_player_time(model.w_time as u32);
+                model.move_timer = Instant::now();
+            }
             model.highlight_info = new_highlight;
-            model.black_player.handle_opponent_board_update(&model.board);
         } else {
-            let (new_board, new_highlight) = model.black_player.get_moved_board(model.board.clone());
-            model.board = new_board;
+            let (mv, new_highlight) = model.black_player.poll_get_move_async(&model.board);
+            if mv.is_some() {
+                model.board = model.board.apply_move(mv.as_ref().unwrap());
+                model.white_player.handle_opponent_board_update(&model.board, mv.as_ref());
+
+                let m_time = model.move_timer.elapsed().as_millis() as u32;
+                if m_time > model.b_time {
+                    Self::handle_game_end(model, -1);
+                    return;
+                }
+                model.b_time -= m_time;
+                model.black_player.set_player_time(model.b_time as u32);
+                model.move_timer = Instant::now();
+            }
             model.highlight_info = new_highlight;
-            model.white_player.handle_opponent_board_update(&model.board);
         }
 
         let game_res = Rules::get_has_won(&model.board);
         if game_res != 0 {
-            model.game_done = true;
-            match game_res {
-                1 => {
-                    println!("Black wins!");
-                },
-                -1 => {
-                    println!("White wins!");
-                },
-                -2 => {
-                    println!("Stalemate!");
-                },
-                _ => {
+            Self::handle_game_end(model, game_res);
+        }
+    }
 
-                }
+    fn handle_game_end(model: &mut Model, end_val: i8) {
+        model.white_player.close();
+        model.black_player.close();
+        model.game_done = true;
+        match end_val {
+            1 => {
+                println!("Black wins!");
+            },
+            -1 => {
+                println!("White wins!");
+            },
+            -2 => {
+                println!("Stalemate!");
+            },
+            _ => {
+
             }
         }
     }
