@@ -36,18 +36,18 @@ fn bulk_bench() {
     println!("Found {} nodes in {:.2?}, at {:.2} nodes per second", instance_res, instance_timer.elapsed(),
         instance_res as f64 / instance_timer.elapsed().as_secs_f64());
 
-    println!("Running bulk_perft(6) for 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -");
+    println!("Running bulk_perft(7) for 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -");
     let b = Board::from_fen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -".to_string());
     let instance_timer = Instant::now();
-    let instance_res = bulk_perft(b, 6);
+    let instance_res = bulk_perft(b, 7);
     total_nodes += instance_res;
     println!("Found {} nodes in {:.2?}, at {:.2} nodes per second", instance_res, instance_timer.elapsed(),
         instance_res as f64 / instance_timer.elapsed().as_secs_f64());
 
-    println!("Running bulk_perft(5) for r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1");
+    println!("Running bulk_perft(6) for r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1");
     let b = Board::from_fen("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1".to_string());
     let instance_timer = Instant::now();
-    let instance_res = bulk_perft(b, 5);
+    let instance_res = bulk_perft(b, 6);
     total_nodes += instance_res;
     println!("Found {} nodes in {:.2?}, at {:.2} nodes per second", instance_res, instance_timer.elapsed(),
         instance_res as f64 / instance_timer.elapsed().as_secs_f64());
@@ -104,10 +104,10 @@ fn non_bulk_bench() {
     println!("Found {} nodes in {:.2?}, at {:.2} nodes per second", instance_res, instance_timer.elapsed(),
         instance_res as f64 / instance_timer.elapsed().as_secs_f64());
 
-    println!("Running perft(4) for rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8");
+    println!("Running perft(5) for rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8");
     let b = Board::from_fen("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8".to_string());
     let instance_timer = Instant::now();
-    let instance_res = perft(b, 4);
+    let instance_res = perft(b, 5);
     total_nodes += instance_res;
     println!("Found {} nodes in {:.2?}, at {:.2} nodes per second", instance_res, instance_timer.elapsed(),
         instance_res as f64 / instance_timer.elapsed().as_secs_f64());
