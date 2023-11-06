@@ -3,6 +3,7 @@ use std::{sync::mpsc, collections::VecDeque, thread, io::stdin};
 mod ai;
 mod engine;
 
+use ai::iterative_deepening::IterDeepNegamaxPlayer;
 use engine::piece::PieceColor;
 
 #[allow(unused_imports)]
@@ -13,7 +14,7 @@ use crate::engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move};
 fn main() {
     let (command_tx, command_rx): (mpsc::Sender<String>, mpsc::Receiver<String>) = mpsc::channel();
     let repl_thread = UCIReplThread::new(
-        Box::new(ABGuiPlayer::new()),
+        Box::new(IterDeepNegamaxPlayer::new(None)),
         command_rx,
     );
     let _ = thread::spawn(|| poll_std_in(command_tx));

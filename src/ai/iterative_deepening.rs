@@ -165,7 +165,7 @@ impl IterDeepNegamaxPlayer {
         loop {
             let (mv, val, stopped) = Self::negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, trans_table.clone(), &mut stop_rx);
             if stopped {
-                println!("Stopped during search depth of {}", search_depth);
+                //println!("Stopped during search depth of {}", search_depth);
                 if mv.is_some() && val > best_mv_val.1 {
                     return mv.unwrap();
                 } else {
@@ -217,8 +217,8 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
             self.search_stop_tx = None;
 
             let mut t_tab = self.trans_table.write().unwrap();
-            println!("Transposition table size: {} bytes", t_tab.get_size());
-            println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
+            //println!("Transposition table size: {} bytes", t_tab.get_size());
+            //println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
             t_tab.clear_stats();
 
             return (Some(res_thread.unwrap().join().unwrap()), [false; 64])

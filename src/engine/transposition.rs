@@ -151,7 +151,6 @@ pub struct TranspositionTable {
 impl TranspositionTable {
     pub fn new(size_in_bytes: u64) -> Self {
         let entry_size = std::mem::size_of::<TranspositionEntry>() + 4 + 8;
-        println!("Transposition entry size: {}", entry_size);
 
         TranspositionTable {
             hash_size: size_in_bytes / entry_size as u64,
