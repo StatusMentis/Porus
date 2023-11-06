@@ -185,6 +185,7 @@ impl Board {
         let mut next_board = self.clone();
         let mut moved_attack_blocker_board: BitBoard = BitBoard::new(0);
         let mut bitboards_to_update: HashSet<u8> = HashSet::new();
+        let zobrist_hasher = ZobristHasher::get_hasher();
 
         // Handle deletion of taken piece
         let taking_piece_index = if !mv.is_passante {next_board.get_piece_index_by_loc(mv.to_loc_index)} else
@@ -201,7 +202,7 @@ impl Board {
                 moved_attack_blocker_board = moved_attack_blocker_board | BitBoard::new(0b1 << taking_loc);
                 next_board.board[taking_loc as usize] = Piece::get_none();
             }
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(taking_loc, taking_piece);
+            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, taking_loc, taking_piece);
             next_board.material_difference -= if taking_piece.get_color() == PieceColor::White
                 {taking_piece.get_piece_val()} else {-1.0 * taking_piece.get_piece_val()};
             next_board.piece_loc[taking_piece_index as usize] = 64;
@@ -218,8 +219,8 @@ impl Board {
 
         next_board.board[mv.to_loc_index as usize] = moved_piece;
         next_board.board[from_loc as usize] = Piece::get_none();
-        next_board.zobrist_key ^= ZobristHasher::get_piece_key(from_loc, moved_piece);
-        next_board.zobrist_key ^= ZobristHasher::get_piece_key(mv.to_loc_index, moved_piece);
+        next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, from_loc, moved_piece);
+        next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, mv.to_loc_index, moved_piece);
         bitboards_to_update.insert(mv.moving_piece_index);
         moved_attack_blocker_board = moved_attack_blocker_board | BitBoard::new(0b1 << from_loc);
         if taking_piece_index == 33 || mv.is_passante {
@@ -232,8 +233,8 @@ impl Board {
             let prev_piece = next_board.board[mv.to_loc_index as usize];
             let new_piece = prev_piece.set_piece_type(mv.promote_to);
             next_board.board[mv.to_loc_index as usize] = new_piece;
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(mv.to_loc_index, moved_piece);
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(mv.to_loc_index, new_piece);
+            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, mv.to_loc_index, moved_piece);
+            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, mv.to_loc_index, new_piece);
             let value_change = next_board.board[mv.to_loc_index as usize].get_piece_val() - prev_piece.get_piece_val();
             next_board.material_difference += if prev_piece.get_color() == PieceColor::White {value_change} else {-1.0 * value_change};
         }
@@ -245,8 +246,8 @@ impl Board {
             let castle_ind = next_board.get_piece_index_by_loc(castle_from_loc);
             let rook = next_board.board[castle_from_loc as usize];
 
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(castle_from_loc, rook);
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(castle_to_loc, rook);
+            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_from_loc, rook);
+            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_to_loc, rook);
             next_board.board[castle_to_loc as usize] = rook;
             next_board.board[castle_from_loc as usize] = Piece::get_none();
             next_board.piece_loc[castle_ind as usize] = castle_to_loc;
@@ -259,8 +260,8 @@ impl Board {
             let castle_ind = next_board.get_piece_index_by_loc(castle_from_loc);
             let rook = next_board.board[castle_from_loc as usize];
 
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(castle_from_loc, rook);
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(castle_to_loc, rook);
+            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_from_loc, rook);
+            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_to_loc, rook);
             next_board.board[castle_to_loc as usize] = rook;
             next_board.board[castle_from_loc as usize] = Piece::get_none();
             next_board.piece_loc[castle_ind as usize] = castle_to_loc;
@@ -282,7 +283,7 @@ impl Board {
         }
 
         // Handle castling rights update. Could be more efficient...
-        next_board.zobrist_key ^= ZobristHasher::get_castle_rights_key(next_board.castle_rights);
+        next_board.zobrist_key ^= ZobristHasher::get_castle_rights_key(zobrist_hasher, next_board.castle_rights);
         if next_board.board[mv.to_loc_index as usize].get_piece_type() == PieceType::King {
             next_board.castle_rights = if next_board.player_turn == PieceColor::White
                 {next_board.castle_rights & 0b11111100} else {next_board.castle_rights & 0b11110011};
@@ -299,17 +300,17 @@ impl Board {
         if next_board.board[63].get_piece_type() != PieceType::Rook || next_board.board[63].get_color() != PieceColor::Black {
             next_board.castle_rights = next_board.castle_rights & 0b11111011;
         }
-        next_board.zobrist_key ^= ZobristHasher::get_castle_rights_key(next_board.castle_rights);
+        next_board.zobrist_key ^= ZobristHasher::get_castle_rights_key(zobrist_hasher, next_board.castle_rights);
 
         // Handle passante rights
-        next_board.zobrist_key ^= ZobristHasher::get_passantable_key(next_board.passantable);
+        next_board.zobrist_key ^= ZobristHasher::get_passantable_key(zobrist_hasher, next_board.passantable);
         next_board.passantable = 64;
         if next_board.board[mv.to_loc_index as usize].get_piece_type() == PieceType::Pawn {
             if (from_loc as i8 - mv.to_loc_index as i8).abs() == 16 {
                 next_board.passantable = (from_loc + mv.to_loc_index) / 2;
             }
         }
-        next_board.zobrist_key ^= ZobristHasher::get_passantable_key(next_board.passantable);
+        next_board.zobrist_key ^= ZobristHasher::get_passantable_key(zobrist_hasher, next_board.passantable);
 
         // Update move clocks
         if !(next_board.board[mv.to_loc_index as usize].get_piece_type() == PieceType::Pawn || taking_piece_index != 33) {
@@ -323,7 +324,7 @@ impl Board {
 
         // Update turn
         next_board.player_turn = !self.player_turn;
-        next_board.zobrist_key ^= ZobristHasher::get_black_turn_key();
+        next_board.zobrist_key ^= ZobristHasher::get_black_turn_key(zobrist_hasher);
 
         next_board
     }
@@ -357,7 +358,7 @@ mod board_test {
         let black_turn = Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1".to_string());
 
         assert_ne!(black_turn.zobrist_key, b.zobrist_key);
-        assert_eq!(black_turn.zobrist_key ^ ZobristHasher::get_black_turn_key(), b.zobrist_key);
+        assert_eq!(black_turn.zobrist_key ^ ZobristHasher::get_black_turn_key(ZobristHasher::get_hasher()), b.zobrist_key);
     }
 
     #[test]

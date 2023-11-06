@@ -72,21 +72,21 @@ impl ZobristHasher {
     }
 
     pub fn get_board_key(board: &Board) -> u64 {
+        let hasher = Self::get_hasher();
         let mut key = 0;
         for i in 0..64 {
-            key ^= Self::get_piece_key(i, board.get_piece_at_index(i));
+            key ^= Self::get_piece_key(hasher, i, board.get_piece_at_index(i));
         }
-        key ^= Self::get_passantable_key(board.get_passantable());
-        key ^= Self::get_castle_rights_key(board.get_raw_castle_rights());
+        key ^= Self::get_passantable_key(hasher, board.get_passantable());
+        key ^= Self::get_castle_rights_key(hasher, board.get_raw_castle_rights());
         if board.get_player_turn() == PieceColor::Black {
-            key ^= Self::get_black_turn_key();
+            key ^= Self::get_black_turn_key(hasher);
         }
 
         key
     }
 
-    pub fn get_piece_key(loc: u8, piece: Piece) -> u64 {
-        let hasher = Self::get_hasher();
+    pub fn get_piece_key(hasher: &Self, loc: u8, piece: Piece) -> u64 {
         let piece_color_offset = if piece.get_color() == PieceColor::White {0} else {64};
         match piece.get_piece_type() {
             PieceType::King => {
@@ -113,21 +113,18 @@ impl ZobristHasher {
         }
     }
 
-    pub fn get_passantable_key(passantable: u8) -> u64 {
-        let hasher = Self::get_hasher();
+    pub fn get_passantable_key(hasher: &Self, passantable: u8) -> u64 {
         if passantable == 64 {
             return 0;
         }
         hasher.passantable_keys.read().unwrap()[(passantable % 8) as usize]
     }
 
-    pub fn get_castle_rights_key(castle_rights: u8) -> u64 {
-        let hasher = Self::get_hasher();
+    pub fn get_castle_rights_key(hasher: &Self, castle_rights: u8) -> u64 {
         hasher.castle_right_keys.read().unwrap()[castle_rights as usize]
     }
 
-    pub fn get_black_turn_key() -> u64 {
-        let hasher = Self::get_hasher();
+    pub fn get_black_turn_key(hasher: &Self) -> u64 {
         hasher.black_turn_key.read().unwrap().clone()
     }
 }

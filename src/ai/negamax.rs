@@ -11,17 +11,26 @@ use super::guiplayer::GuiPlayer;
 
 pub struct ABGuiPlayer {
     remaining_time: u32,
-    compute_thread_handle: Option<JoinHandle<Move>>
+    compute_thread_handle: Option<JoinHandle<Move>>,
+    forced_depth: Option<u8>,
 }
 
 impl ABGuiPlayer {
     #[allow(dead_code)]
     pub fn new() -> Self {
-        return ABGuiPlayer { remaining_time: 12500, compute_thread_handle: None }
+        return ABGuiPlayer { remaining_time: 12500, compute_thread_handle: None, forced_depth: None }
     }
 
-    fn get_depth_from_time(time: u32) -> u8 {
-        let move_time = time / 25;
+    #[allow(dead_code)]
+    pub fn force_depth(&mut self, depth: Option<u8>) {
+        self.forced_depth = depth;
+    }
+
+    fn get_depth(&self) -> u8 {
+        if self.forced_depth.is_some() {
+            return self.forced_depth.unwrap();
+        }
+        let move_time = self.remaining_time / 25;
         if move_time < 150 {
             return 3;
         } else if move_time < 10000 {
@@ -110,13 +119,13 @@ impl ABGuiPlayer {
 
 impl GuiPlayer for ABGuiPlayer {
     fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
-        (Some(Self::pick_move(board, Self::get_depth_from_time(self.remaining_time))), [false; 64])
+        (Some(Self::pick_move(board, self.get_depth())), [false; 64])
     }
 
     fn poll_get_move_async(&mut self, board: &Board)
             -> (Option<Move>, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
-            let d = Self::get_depth_from_time(self.remaining_time);
+            let d = self.get_depth();
             let b = board.clone();
             self.compute_thread_handle = Some(thread::spawn(move || Self::pick_move(&b, d)));
             return (None, [false; 64]);
@@ -171,6 +180,7 @@ pub struct ABTransGuiPlayer {
     remaining_time: u32,
     compute_thread_handle: Option<JoinHandle<Move>>,
     trans_table: Arc<RwLock<TranspositionTable>>,
+    forced_depth: Option<u8>,
 }
 
 impl ABTransGuiPlayer {
@@ -180,11 +190,20 @@ impl ABTransGuiPlayer {
             remaining_time: 12500,
             compute_thread_handle: None,
             trans_table: Arc::new(RwLock::new(TranspositionTable::new(1280000000))),
+            forced_depth: None,
         }
     }
 
-    fn get_depth_from_time(time: u32) -> u8 {
-        let move_time = time / 25;
+    #[allow(dead_code)]
+    pub fn force_depth(&mut self, depth: Option<u8>) {
+        self.forced_depth = depth;
+    }
+
+    fn get_depth(&self) -> u8 {
+        if self.forced_depth.is_some() {
+            return self.forced_depth.unwrap();
+        }
+        let move_time = self.remaining_time / 25;
         if move_time < 150 {
             return 3;
         } else if move_time < 6000 {
@@ -329,13 +348,13 @@ impl ABTransGuiPlayer {
 
 impl GuiPlayer for ABTransGuiPlayer {
     fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
-        (Some(Self::pick_move(board, Self::get_depth_from_time(self.remaining_time), self.trans_table.clone())), [false; 64])
+        (Some(Self::pick_move(board, self.get_depth(), self.trans_table.clone())), [false; 64])
     }
 
     fn poll_get_move_async(&mut self, board: &Board)
             -> (Option<Move>, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
-            let d = Self::get_depth_from_time(self.remaining_time);
+            let d = self.get_depth();
             let b = board.clone();
             let tab = self.trans_table.clone();
             self.compute_thread_handle = Some(thread::spawn(move || Self::pick_move(&b, d, tab)));
