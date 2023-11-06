@@ -2,7 +2,7 @@ use std::{thread::{JoinHandle, self}, sync::{Arc, RwLock, mpsc::{Sender, Receive
 
 use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, piece::PieceColor, rules::Rules};
 
-use super::guiplayer::GuiPlayer;
+use super::{guiplayer::GuiPlayer, eval::eval_board};
 
 pub struct IterDeepNegamaxPlayer {
     remaining_time: u32,
@@ -28,7 +28,7 @@ impl IterDeepNegamaxPlayer {
 
     fn get_move_time(&self) -> u128 {
         if self.force_depth.is_none() {
-            return (self.remaining_time / 32) as u128;
+            return (self.remaining_time / 28).max(1) as u128;
         } else {
             return u128::MAX;
         }
@@ -62,18 +62,19 @@ impl IterDeepNegamaxPlayer {
 
         // If depth is reached or game is over, return board value directly
         if depth == 0 {
-            return (None, Self::evaluate_board(board), stop_rx.try_recv().is_ok());
+            return (None, eval_board(board), stop_rx.try_recv().is_ok());
         }
         let moves = Rules::get_all_moves(board);
         if moves.is_empty() {
             if Rules::is_in_check(&board) {
-                return (None, -1.0, false);
+                return (None, f32::NEG_INFINITY, false);
             }
-            return (None, 0.0, false);
+            return (None, -0.2, false);
         }
         if board.get_halfmove_clock() > 50 {
-            return (None, 0.0, false);
+            return (None, -0.2, false);
         }
+
 
         // Generate next boards and order
         let mut future_boards: Vec<(Board, &Move, f32)> = vec![];
@@ -84,7 +85,7 @@ impl IterDeepNegamaxPlayer {
                 let mut t_tab = trans_table.write().unwrap();
                 let trans_entry = t_tab.get(fut_board.get_zobrist());
                 if trans_entry.is_none() {
-                    eval = Self::evaluate_board(&fut_board) + 10.0;
+                    eval = eval_board(&fut_board) + 10.0;
                 } else {
                     eval = trans_entry.unwrap().eval;
                 }
@@ -141,7 +142,7 @@ impl IterDeepNegamaxPlayer {
     }
 
     fn evaluate_board(board: &Board) -> f32 {
-        let white_eval = board.get_material_difference() / 103.0;
+        let white_eval = (board.get_white_material() - board.get_black_material()) / 103.0;
         if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
     }
 
@@ -251,5 +252,97 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
 
     fn set_player_time(&mut self, remaining_time: u32) {
         self.remaining_time = remaining_time;
+    }
+}
+
+#[cfg(test)]
+mod iter_deep_test {
+    use crate::{engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move}, ai::guiplayer::GuiPlayer};
+
+    use super::IterDeepNegamaxPlayer;
+
+    #[test]
+    fn mate_in_1_test() {
+        let b = Board::from_fen("8/1b1q1kp1/5pNp/p1Qp1P2/5PP1/4r3/PP5P/6K1 w - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(None);
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "c5f8");
+
+        let b = Board::from_fen("2r1qrk1/6b1/b2p1pQ1/p4Np1/1p2P3/P2P1R2/3N2PP/1R4K1 w - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(None);
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "g6g7");
+
+        let b = Board::from_fen("r4rk1/pp3ppp/2p5/2b3P1/2P1P1n1/PP1p2P1/1B4B1/2RQRK2 b - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(None);
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "g4h2");
+    }
+
+    #[test]
+    fn mate_in_2_test() {
+        let mut b = Board::from_fen("5rk1/p1Nr1ppp/1pn3q1/8/5B2/Q1P3P1/P1b2P1P/R3R1K1 w - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(5));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "a3f8");
+        b = b.apply_move(&mv);
+        b = b.apply_move(&Move::from_uci("g8f8".to_string(), &b));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "e1e8");
+
+        let mut b = Board::from_fen("r4rk1/pp2pp1p/3pb1NQ/8/8/1B3P2/P1P2KPP/7q w - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(5));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "g6e7");
+        b = b.apply_move(&mv);
+        b = b.apply_move(&Move::from_uci("g8h8".to_string(), &b));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "h6f6");
+    }
+
+    #[test]
+    fn mate_in_3_test() {
+        let mut b = Board::from_fen("r1bq1rk1/pppp3p/5p1B/4bP1Q/8/8/PP4PP/R5K1 w - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(5));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "h5g4");
+        b = b.apply_move(&mv);
+        b = b.apply_move(&Move::from_uci("g8f7".to_string(), &b));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "g4g7");
+        b = b.apply_move(&mv);
+        b = b.apply_move(&Move::from_uci("f7e8".to_string(), &b));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "g7f8");
+    }
+
+    #[test]
+    fn under_promotion_test() {
+        let mut b = Board::from_fen("8/8/4p2p/6p1/1Pk5/8/r1pQ1K2/8 b - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(5));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "c2c1n");
+        b = b.apply_move(&mv);
+        b = b.apply_move(&Move::from_uci("f2e3".to_string(), &b));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "a2d2");
+    }
+
+    #[ignore]
+    #[test]
+    fn trade_test() {
+        // Should be passing, but takes too long. Occasionally test with opt-level 3 maybe
+        let mut b = Board::from_fen("2r2rk1/1p5p/p1p3p1/3Pq3/8/1PNQ3R/P1B3P1/6K1 b - -".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(7));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "e5e1");
+        b = b.apply_move(&mv);
+        b = b.apply_move(&Move::from_uci("g1h2".to_string(), &b));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "f8f1");
+        b = b.apply_move(&mv);
+        b = b.apply_move(&Move::from_uci("d3f1".to_string(), &b));
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "e1f1");
     }
 }

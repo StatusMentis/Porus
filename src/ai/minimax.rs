@@ -57,7 +57,7 @@ impl MiniMaxGuiPlayer {
     }
 
     fn evaluate_board(board: &Board) -> f32 {
-        let white_eval = board.get_material_difference() / 103.0;
+        let white_eval = (board.get_white_material() - board.get_black_material()) / 103.0;
         if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
     }
 

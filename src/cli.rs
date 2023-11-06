@@ -89,7 +89,7 @@ pub fn compare_ai_vs() {
     let timer = Instant::now();
     let mut tot_moves = 0;
 
-    let n_games = 500;
+    let n_games = 10;
     for _ in 0..n_games {
         let (mut outcome, tot_turns, flip_color) = run_game_vs();
         if flip_color {
@@ -153,6 +153,11 @@ pub fn run_game_vs() -> (i8, u16, bool) {
                     return (1, board.get_fullmove_clock(), color_sel % 2 == 0);
                 }
                 w_time -= m_time;
+                if color_sel % 2 == 0 {
+                    println!("Player 2 moved in {} millis", m_time);
+                } else {
+                    println!("Player 1 moved in {} millis", m_time);
+                }
                 white_player.set_player_time(w_time as u32);
                 move_timer = Instant::now();
             }
@@ -167,6 +172,11 @@ pub fn run_game_vs() -> (i8, u16, bool) {
                     return (-1, board.get_fullmove_clock(), color_sel % 2 == 0);
                 }
                 b_time -= m_time;
+                if color_sel % 2 == 0 {
+                    println!("Player 1 moved in {} millis", m_time);
+                } else {
+                    println!("Player 2 moved in {} millis", m_time);
+                }
                 black_player.set_player_time(b_time as u32);
                 move_timer = Instant::now();
             }
