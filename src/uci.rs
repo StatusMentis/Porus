@@ -6,7 +6,7 @@ mod engine;
 use engine::piece::PieceColor;
 
 #[allow(unused_imports)]
-use crate::ai::player::{GuiPlayer, ABGuiPlayer};
+use crate::ai::{guiplayer::GuiPlayer, negamax::ABGuiPlayer};
 use crate::engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move};
 
 
@@ -59,7 +59,7 @@ impl UCIReplThread {
             }
 
             if !self.player.is_ready() {
-                let (mv, _) = self.player.poll_stoppable_get_move_async(&self.board, None);
+                let (mv, _) = self.player.poll_get_move_async(&self.board);
                 if mv.is_some() {
                     println!("bestmove {}", mv.unwrap().to_uci(&self.board));
                     self.stop_tx = None;
@@ -104,7 +104,8 @@ impl UCIReplThread {
                     }
                 },
                 "go" => {
-                    let (stop_tx, stop_rx): (mpsc::Sender<bool>, mpsc::Receiver<bool>) = mpsc::channel();
+                    // TODO: Implement stopping better
+                    let (stop_tx, _stop_rx): (mpsc::Sender<bool>, mpsc::Receiver<bool>) = mpsc::channel();
                     self.stop_tx = Some(stop_tx);
                     if self.board.get_player_turn() == PieceColor::White {
                         for i in 1..sep_command.len() {
@@ -127,7 +128,7 @@ impl UCIReplThread {
                             }
                         }
                     }
-                    let _ = self.player.poll_stoppable_get_move_async(&self.board, Some(stop_rx));
+                    let _ = self.player.poll_get_move_async(&self.board);
                 },
                 "ucinewgame" => {
                     // Don't have to do anything for now. Can't reset to startpos because

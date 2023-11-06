@@ -1,0 +1,255 @@
+use std::{thread::{JoinHandle, self}, sync::{Arc, RwLock, mpsc::{Sender, Receiver, self}}, time::Instant};
+
+use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, piece::PieceColor, rules::Rules};
+
+use super::guiplayer::GuiPlayer;
+
+pub struct IterDeepNegamaxPlayer {
+    remaining_time: u32,
+    compute_thread_handle: Option<JoinHandle<Move>>,
+    trans_table: Arc<RwLock<TranspositionTable>>,
+    search_stop_tx: Option<Sender<bool>>,
+    move_timer: Instant,
+    force_depth: Option<u8>,
+}
+
+impl IterDeepNegamaxPlayer {
+    #[allow(dead_code)]
+    pub fn new(force_depth: Option<u8>) -> Self {
+        return IterDeepNegamaxPlayer {
+            remaining_time: 12500,
+            compute_thread_handle: None,
+            trans_table: Arc::new(RwLock::new(TranspositionTable::new(4_000_000_000))),
+            search_stop_tx: None,
+            move_timer: Instant::now(),
+            force_depth,
+        }
+    }
+
+    fn get_move_time(&self) -> u128 {
+        if self.force_depth.is_none() {
+            return (self.remaining_time / 32) as u128;
+        } else {
+            return u128::MAX;
+        }
+    }
+
+    fn negamax(board: &Board, depth: u8, mut alpha: f32, mut beta: f32,
+            trans_table: Arc<RwLock<TranspositionTable>>, stop_rx: &mut Receiver<bool>) -> (Option<Move>, f32, bool) {
+        let original_alpha = alpha.clone();
+
+        // Search for eval of greater depth, then either assign value if exact,
+        // or adjust pruning cutoffs if hashed entry was a cutoff
+        {
+            let mut t_tab = trans_table.write().unwrap();
+            let cur_board_opt = t_tab.get(board.get_zobrist());
+            if cur_board_opt.is_some() && cur_board_opt.as_ref().unwrap().depth >= depth {
+                let entry = cur_board_opt.unwrap();
+                match entry.flag {
+                    ValueFlag::Exact => {
+                        return (entry.best_mv, entry.eval, false);
+                    },
+                    ValueFlag::UpperBnd => {
+                        alpha = alpha.max(entry.eval);
+                    },
+                    ValueFlag::LowerBnd => {
+                        beta = beta.min(entry.eval);
+                    },
+                }
+            }
+        }
+
+
+        // If depth is reached or game is over, return board value directly
+        if depth == 0 {
+            return (None, Self::evaluate_board(board), stop_rx.try_recv().is_ok());
+        }
+        let moves = Rules::get_all_moves(board);
+        if moves.is_empty() {
+            if Rules::is_in_check(&board) {
+                return (None, -1.0, false);
+            }
+            return (None, 0.0, false);
+        }
+        if board.get_halfmove_clock() > 50 {
+            return (None, 0.0, false);
+        }
+
+        // Generate next boards and order
+        let mut future_boards: Vec<(Board, &Move, f32)> = vec![];
+        for mv in &moves {
+            let fut_board = board.apply_move(mv);
+            let eval;
+            if depth > 1 {
+                let mut t_tab = trans_table.write().unwrap();
+                let trans_entry = t_tab.get(fut_board.get_zobrist());
+                if trans_entry.is_none() {
+                    eval = Self::evaluate_board(&fut_board) + 10.0;
+                } else {
+                    eval = trans_entry.unwrap().eval;
+                }
+            } else {
+                eval = -1.0 * Self::evaluate_move(&board, mv) as f32;
+            }
+            future_boards.push((fut_board, mv, eval));
+        }
+        future_boards.sort_unstable_by(|b1, b2| b1.2.partial_cmp(&b2.2).unwrap());
+
+
+        // Explore down tree and make cutoffs
+        let mut value = f32::NEG_INFINITY;
+        let mut best_mv_ind = 0;
+        for i in 0..future_boards.len() {
+            let future_board = &future_boards[i];
+            let (_, mut new_val, stopped) = Self::negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha, trans_table.clone(), stop_rx);
+            new_val *= -1.0;
+
+            // Downstream results are incomplete. Cannot finish move update if stopped
+            if stopped {
+                // Check out at least a couple candidates, otherwise search hasn't given new info anyway
+                if i > 3 {
+                    return (Some(future_boards[best_mv_ind].1.clone()), value, true)
+                }
+                return (None, 0.0, true)
+            }
+
+            if new_val > value {
+                value = new_val;
+                best_mv_ind = i;
+            }
+
+            alpha = alpha.max(value);
+            if alpha >= beta {
+                break;
+            }
+        }
+
+        // Make new transposition table entry for searched node
+        let best_mv = future_boards[best_mv_ind].1;
+        let new_entry = TranspositionEntry {
+            full_zobrist_key: board.get_zobrist(),
+            depth,
+            eval: value,
+            flag: if value <= original_alpha {ValueFlag::UpperBnd} else {if value >= beta {ValueFlag::LowerBnd} else {ValueFlag::Exact}},
+            best_mv: Some(best_mv.clone()),
+            fullmove_clock: board.get_fullmove_clock(),
+        };
+        let mut t_tab = trans_table.write().unwrap();
+        t_tab.insert(new_entry);
+
+        (Some(best_mv.clone()), value, false)
+    }
+
+    fn evaluate_board(board: &Board) -> f32 {
+        let white_eval = board.get_material_difference() / 103.0;
+        if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
+    }
+
+    fn evaluate_move(board: &Board, mv: &Move) -> i8 {
+        let mut value = 0;
+        let taking_piece = board.get_piece_at_index(mv.to_loc_index);
+        let moving_piece = board.get_piece_at_index(board.get_piece_loc_by_index(mv.moving_piece_index));
+        if !taking_piece.is_none() {
+            value += (10.0 * (taking_piece.get_piece_val() - (0.5 * moving_piece.get_piece_val()))).floor() as i8;
+        }
+        if mv.is_passante {
+            value += 5;
+        }
+        value
+    }
+
+
+    fn iteratively_deepen(board: &Board, trans_table: Arc<RwLock<TranspositionTable>>, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> Move {
+        let mut search_depth = 2;
+        let mut best_mv_val: (Option<Move>, f32) = (None, f32::NEG_INFINITY);
+        loop {
+            let (mv, val, stopped) = Self::negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, trans_table.clone(), &mut stop_rx);
+            if stopped {
+                println!("Stopped during search depth of {}", search_depth);
+                if mv.is_some() && val > best_mv_val.1 {
+                    return mv.unwrap();
+                } else {
+                    return best_mv_val.0.unwrap();
+                }
+            }
+            best_mv_val = (mv, val);
+
+            if force_depth.is_some() {
+                if search_depth == force_depth.unwrap() {
+                    break;
+                }
+            }
+            
+            search_depth += 1;
+        }
+
+        best_mv_val.0.unwrap()
+    }
+}
+
+
+
+impl GuiPlayer for IterDeepNegamaxPlayer {
+    fn get_move(&mut self, board: &Board) -> (Option<Move>, [bool; 64]) {
+        loop {
+            let res = self.poll_get_move_async(board);
+            if res.0.is_some() {
+                return res;
+            }
+        }
+    }
+
+    fn poll_get_move_async(&mut self, board: &Board)
+            -> (Option<Move>, [bool; 64]) {
+        if self.compute_thread_handle.is_none() {
+            self.move_timer = Instant::now();
+            let fd = self.force_depth.clone();
+            let b = board.clone();
+            let tab = self.trans_table.clone();
+            let (s_tx, s_rx) = mpsc::channel();
+            self.search_stop_tx = Some(s_tx);
+            self.compute_thread_handle = Some(thread::spawn(move || Self::iteratively_deepen(&b, tab, s_rx, fd)));
+            return (None, [false; 64]);
+        }
+        if self.compute_thread_handle.as_ref().unwrap().is_finished() {
+            let mut res_thread = None;
+            std::mem::swap(&mut self.compute_thread_handle, &mut res_thread);
+            self.search_stop_tx = None;
+
+            let mut t_tab = self.trans_table.write().unwrap();
+            println!("Transposition table size: {} bytes", t_tab.get_size());
+            println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
+            t_tab.clear_stats();
+
+            return (Some(res_thread.unwrap().join().unwrap()), [false; 64])
+        }
+        if self.move_timer.elapsed().as_millis() > self.get_move_time() {
+            let _ = self.search_stop_tx.as_mut().unwrap().send(true);
+        }
+        (None, [false; 64])
+    }
+
+    fn handle_click(&mut self, _board: &Board, _click_loc: u8) {
+        
+    }
+
+    fn handle_opponent_board_update(&mut self, _board: &Board, _mv: Option<&Move>) {
+        
+    }
+
+    fn get_id(&self) -> &str {
+        "IterativeDeepening Negamax v1.0"
+    }
+
+    fn is_ready(&self) -> bool {
+        self.compute_thread_handle.is_none()
+    }
+
+    fn close(&mut self) {
+        
+    }
+
+    fn set_player_time(&mut self, remaining_time: u32) {
+        self.remaining_time = remaining_time;
+    }
+}

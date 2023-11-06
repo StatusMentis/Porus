@@ -9,7 +9,8 @@ mod ai;
 mod engine;
 
 #[allow(unused_imports)]
-use crate::ai::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer, ABGuiPlayer, LocalUciPlayer};
+use crate::ai::{guiplayer::GuiPlayer, human::HumanGuiPlayer, minimax::MiniMaxGuiPlayer,
+    negamax::{ABTransGuiPlayer, ABGuiPlayer}, localuci::LocalUciPlayer, iterative_deepening::IterDeepNegamaxPlayer};
 use crate::engine::{rules::Rules, board::Board, piece::{Piece, PieceColor}, board_serdes::BoardSerDes};
 
 
@@ -72,8 +73,8 @@ impl GuiBuilder {
             piece_textures,
             //board : Board::from_fen("8/8/3k4/8/8/3K4/8/8 w - - 2 8".to_string()),
             board : Board::starting_pos(),
-            white_player : Box::new(HumanGuiPlayer::new()),
-            black_player : Box::new(LocalUciPlayer::new("/usr/local/bin/ABUciClient/uci")),
+            white_player : Box::new(IterDeepNegamaxPlayer::new(Some(6))),
+            black_player : Box::new(ABGuiPlayer::new()),
             highlight_info: [false; 64],
             game_done : false,
 
@@ -99,6 +100,7 @@ impl GuiBuilder {
                 model.black_player.handle_opponent_board_update(&model.board, mv.as_ref());
 
                 let m_time = model.move_timer.elapsed().as_millis() as u32;
+                println!("White moved in {} millis", m_time);
                 if m_time > model.w_time {
                     Self::handle_game_end(model, 1);
                     return;
@@ -115,6 +117,7 @@ impl GuiBuilder {
                 model.white_player.handle_opponent_board_update(&model.board, mv.as_ref());
 
                 let m_time = model.move_timer.elapsed().as_millis() as u32;
+                println!("Black moved in {} millis", m_time);
                 if m_time > model.b_time {
                     Self::handle_game_end(model, -1);
                     return;
