@@ -90,4 +90,13 @@ impl GuiPlayer for HumanGuiPlayer {
     fn set_player_time(&mut self, _remaining_time: u32) {
 
     }
+
+    fn try_stop_search(&mut self) -> bool {
+        true
+    }
+
+    fn reset(&mut self) {
+        self.moves_list.clear();
+        self.queued_move = None;
+    }
 }

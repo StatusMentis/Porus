@@ -152,6 +152,14 @@ impl GuiPlayer for ABGuiPlayer {
     fn set_player_time(&mut self, remaining_time: u32) {
         self.remaining_time = remaining_time;
     }
+
+    fn try_stop_search(&mut self) -> bool {
+        return self.compute_thread_handle.is_some();
+    }
+
+    fn reset(&mut self) {
+        
+    }
 }
 
 
@@ -369,5 +377,15 @@ impl GuiPlayer for ABTransGuiPlayer {
 
     fn set_player_time(&mut self, remaining_time: u32) {
         self.remaining_time = remaining_time;
+    }
+
+    fn try_stop_search(&mut self) -> bool {
+        return self.compute_thread_handle.is_some();
+    }
+
+    fn reset(&mut self) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.clear_stats();
+        tt_lock.clear_table();
     }
 }

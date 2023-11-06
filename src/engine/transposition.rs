@@ -220,6 +220,10 @@ impl TranspositionTable {
         self.inserts = 0;
         self.in_fail = 0;
     }
+
+    pub fn clear_table(&mut self) {
+        self.table.clear();
+    }
 }
 
 

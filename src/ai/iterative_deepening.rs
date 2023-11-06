@@ -28,7 +28,7 @@ impl IterDeepNegamaxPlayer {
 
     fn get_move_time(&self) -> u128 {
         if self.force_depth.is_none() {
-            return (self.remaining_time / 32) as u128;
+            return (self.remaining_time / 28).max(1) as u128;
         } else {
             return u128::MAX;
         }
@@ -181,6 +181,10 @@ impl IterDeepNegamaxPlayer {
             }
             
             search_depth += 1;
+            if search_depth > 80 {
+                // Don't freeze if bugged
+                break;
+            }
         }
 
         best_mv_val.0.unwrap()
@@ -251,5 +255,19 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
 
     fn set_player_time(&mut self, remaining_time: u32) {
         self.remaining_time = remaining_time;
+    }
+
+    fn try_stop_search(&mut self) -> bool {
+        if self.search_stop_tx.is_none() {
+            return false;
+        }
+        let _ = self.search_stop_tx.as_mut().unwrap().send(true);
+        true
+    }
+
+    fn reset(&mut self) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.clear_stats();
+        tt_lock.clear_table();
     }
 }

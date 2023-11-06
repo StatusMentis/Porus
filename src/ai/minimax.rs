@@ -129,4 +129,12 @@ impl GuiPlayer for MiniMaxGuiPlayer {
     fn set_player_time(&mut self, remaining_time: u32) {
         self.remaining_time = remaining_time;
     }
+
+    fn try_stop_search(&mut self) -> bool {
+        return self.compute_thread_handle.is_some();
+    }
+
+    fn reset(&mut self) {
+        
+    }
 }

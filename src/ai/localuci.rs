@@ -78,6 +78,16 @@ impl LocalUciPlayer {
         let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
                 .write_all((go_command + "\n").as_bytes());
     }
+
+    fn send_child_stop(&mut self) {
+        let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
+                .write_all(("stop\n").as_bytes());
+    }
+
+    fn send_newgame(&mut self) {
+        let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
+                .write_all(("ucinewgame\n").as_bytes());
+    }
 }
 
 impl GuiPlayer for LocalUciPlayer {
@@ -144,5 +154,17 @@ impl GuiPlayer for LocalUciPlayer {
 
     fn set_player_time(&mut self, remaining_time: u32) {
         self.player_time = remaining_time;
+    }
+
+    fn try_stop_search(&mut self) -> bool {
+        if self.move_response_listener.is_none() {
+            return false;
+        }
+        self.send_child_stop();
+        true
+    }
+
+    fn reset(&mut self) {
+        self.send_newgame();
     }
 }
