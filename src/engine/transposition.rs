@@ -160,23 +160,24 @@ impl TranspositionTable {
         }
     }
 
-    pub fn insert(&mut self, entry: TranspositionEntry) {
+    pub fn insert(&mut self, entry: TranspositionEntry) -> bool {
         self.inserts += 1;
 
         let hash_code: u32 = (entry.full_zobrist_key % self.hash_size) as u32;
         let existing_entry_opt = self.table.get(&hash_code);
         if existing_entry_opt.is_none() {
             self.table.insert(hash_code, entry);
-            return;
+            return true;
         }
 
         if entry.depth > existing_entry_opt.unwrap().depth ||
                 existing_entry_opt.unwrap().fullmove_clock + 2 < entry.fullmove_clock {
             self.table.insert(hash_code, entry);
             self.replacements += 1;
-            return;
+            return true;
         }
         self.in_fail += 1;
+        return false;
     }
 
     pub fn get(&mut self, zobrist_key: u64) -> Option<TranspositionEntry> {
