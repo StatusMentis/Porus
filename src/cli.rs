@@ -118,11 +118,11 @@ pub fn compare_ai_vs() {
 
 pub fn run_game_vs() -> (i8, u16, bool) {
     // Player 1
-    let mut white_player: Box<dyn GuiPlayer> = Box::new(ABGuiPlayer::new());
+    let mut white_player: Box<dyn GuiPlayer> = Box::new(IterDeepNegamaxPlayer::new(None));
 
     // Player 2
     //let mut black_player = LocalUciPlayer::new("/home/zack/Desktop/megalodon/build/Megalodon");
-    let mut black_player: Box<dyn GuiPlayer> = Box::new(IterDeepNegamaxPlayer::new(None));
+    let mut black_player: Box<dyn GuiPlayer> = Box::new(LocalUciPlayer::new("/home/zack/Desktop/megalodon/build/Megalodon"));
     //let mut black_player: Box<dyn GuiPlayer> = Box::new(MiniMaxGuiPlayer::new());
     
 

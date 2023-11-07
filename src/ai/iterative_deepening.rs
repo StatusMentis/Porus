@@ -49,12 +49,16 @@ impl IterDeepNegamaxPlayer {
                     ValueFlag::Exact => {
                         return (entry.best_mv, entry.eval, false);
                     },
-                    ValueFlag::UpperBnd => {
+                    ValueFlag::LowerBnd => {
                         alpha = alpha.max(entry.eval);
                     },
-                    ValueFlag::LowerBnd => {
+                    ValueFlag::UpperBnd => {
                         beta = beta.min(entry.eval);
                     },
+                }
+
+                if alpha >= beta {
+                    return (entry.best_mv, entry.eval, false);
                 }
             }
         }
@@ -67,7 +71,7 @@ impl IterDeepNegamaxPlayer {
         let moves = Rules::get_all_moves(board);
         if moves.is_empty() {
             if Rules::is_in_check(&board) {
-                return (None, -1.0, false);
+                return (None, f32::NEG_INFINITY, false);
             }
             return (None, 0.0, false);
         }
@@ -160,9 +164,8 @@ impl IterDeepNegamaxPlayer {
 
 
     fn iteratively_deepen(board: &Board, trans_table: Arc<RwLock<TranspositionTable>>, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> Move {
-        let mut search_depth = 2;
         let mut best_mv_val: (Option<Move>, f32) = (None, f32::NEG_INFINITY);
-        loop {
+        for search_depth in 2..100 {
             let (mv, val, stopped) = Self::negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, trans_table.clone(), &mut stop_rx);
             if stopped {
                 //println!("Stopped during search depth of {}", search_depth);
@@ -178,12 +181,6 @@ impl IterDeepNegamaxPlayer {
                 if search_depth == force_depth.unwrap() {
                     break;
                 }
-            }
-            
-            search_depth += 1;
-            if search_depth > 80 {
-                // Don't freeze if bugged
-                break;
             }
         }
 
