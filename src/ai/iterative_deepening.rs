@@ -49,12 +49,16 @@ impl IterDeepNegamaxPlayer {
                     ValueFlag::Exact => {
                         return (entry.best_mv, entry.eval, false);
                     },
-                    ValueFlag::UpperBnd => {
+                    ValueFlag::LowerBnd => {
                         alpha = alpha.max(entry.eval);
                     },
-                    ValueFlag::LowerBnd => {
+                    ValueFlag::UpperBnd => {
                         beta = beta.min(entry.eval);
                     },
+                }
+
+                if alpha >= beta {
+                    return (entry.best_mv, entry.eval, false);
                 }
             }
         }
@@ -69,10 +73,10 @@ impl IterDeepNegamaxPlayer {
             if Rules::is_in_check(&board) {
                 return (None, f32::NEG_INFINITY, false);
             }
-            return (None, -0.2, false);
+            return (None, 0.0, false);
         }
         if board.get_halfmove_clock() > 50 {
-            return (None, -0.2, false);
+            return (None, 0.0, false);
         }
 
 
@@ -161,12 +165,11 @@ impl IterDeepNegamaxPlayer {
 
 
     fn iteratively_deepen(board: &Board, trans_table: Arc<RwLock<TranspositionTable>>, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> Move {
-        let mut search_depth = 2;
         let mut best_mv_val: (Option<Move>, f32) = (None, f32::NEG_INFINITY);
-        loop {
+        for search_depth in 2..100 {
             let (mv, val, stopped) = Self::negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, trans_table.clone(), &mut stop_rx);
             if stopped {
-                //println!("Stopped during search depth of {}", search_depth);
+                println!("Stopped during search depth of {}", search_depth);
                 if mv.is_some() && val > best_mv_val.1 {
                     return mv.unwrap();
                 } else {
@@ -180,10 +183,7 @@ impl IterDeepNegamaxPlayer {
                     break;
                 }
             }
-            
-            search_depth += 1;
         }
-
         best_mv_val.0.unwrap()
     }
 }
@@ -264,7 +264,7 @@ mod iter_deep_test {
     #[test]
     fn mate_in_1_test() {
         let b = Board::from_fen("8/1b1q1kp1/5pNp/p1Qp1P2/5PP1/4r3/PP5P/6K1 w - -".to_string());
-        let mut p = IterDeepNegamaxPlayer::new(None);
+        let mut p = IterDeepNegamaxPlayer::new(Some(2));
         let mv = p.get_move(&b).0.unwrap();
         assert_eq!(mv.to_uci(&b), "c5f8");
 
@@ -344,5 +344,14 @@ mod iter_deep_test {
         b = b.apply_move(&Move::from_uci("d3f1".to_string(), &b));
         let mv = p.get_move(&b).0.unwrap();
         assert_eq!(mv.to_uci(&b), "e1f1");
+    }
+
+    #[test]
+    fn refusal_to_mate_test() {
+        let b = Board::from_fen("Q7/8/p7/P1Q5/1p6/3k3p/5K1P/1N6 w - - 0 59".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(2));
+        //p.set_player_time(14127);
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "a8d5");
     }
 }

@@ -35,6 +35,7 @@ struct Model {
     w_time: u32,
     b_time: u32,
     move_timer: Instant,
+    uci_move_list: Vec<String>,
 
     game_done: bool,
 }
@@ -82,6 +83,7 @@ impl GuiBuilder {
             w_time: 125000,
             b_time: 125000,
             move_timer: Instant::now(),
+            uci_move_list: vec![],
         };
         m.white_player.handle_opponent_board_update(&m.board, None);
                 m.white_player.set_player_time(m.w_time);
@@ -97,7 +99,9 @@ impl GuiBuilder {
         if model.board.get_player_turn() == PieceColor::White {
             let (mv, new_highlight) = model.white_player.poll_get_move_async(&model.board);
             if mv.is_some() {
-                println!("White moves {}", mv.as_ref().unwrap().to_uci(&model.board));
+                let uci_move = mv.as_ref().unwrap().to_uci(&model.board);
+                println!("White moves {}", uci_move);
+                model.uci_move_list.push(uci_move);
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.black_player.handle_opponent_board_update(&model.board, mv.as_ref());
 
@@ -109,6 +113,7 @@ impl GuiBuilder {
                     return;
                 }
                 model.w_time -= m_time;
+                println!("Setting white time to {}", model.w_time);
                 model.white_player.set_player_time(model.w_time as u32);
                 model.move_timer = Instant::now();
             }
@@ -116,7 +121,9 @@ impl GuiBuilder {
         } else {
             let (mv, new_highlight) = model.black_player.poll_get_move_async(&model.board);
             if mv.is_some() {
-                println!("Black moves {}", mv.as_ref().unwrap().to_uci(&model.board));
+                let uci_move = mv.as_ref().unwrap().to_uci(&model.board);
+                println!("Black moves {}", uci_move);
+                model.uci_move_list.push(uci_move);
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.white_player.handle_opponent_board_update(&model.board, mv.as_ref());
 
@@ -158,6 +165,8 @@ impl GuiBuilder {
 
             }
         }
+        println!("Move sequence:");
+        println!("{}", model.uci_move_list.join(", "))
     }
 
     fn window_event(app: &App, model: &mut Model, event: WindowEvent) {
