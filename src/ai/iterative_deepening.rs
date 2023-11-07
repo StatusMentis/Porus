@@ -11,8 +11,6 @@ pub struct IterDeepNegamaxPlayer {
     search_stop_tx: Option<Sender<bool>>,
     move_timer: Instant,
     force_depth: Option<u8>,
-
-    i_90: bool
 }
 
 impl IterDeepNegamaxPlayer {
@@ -25,12 +23,7 @@ impl IterDeepNegamaxPlayer {
             search_stop_tx: None,
             move_timer: Instant::now(),
             force_depth,
-            i_90: false
         }
-    }
-
-    pub fn set_i_90(&mut self, i_90: bool) {
-        self.i_90 = i_90;
     }
 
     fn get_move_time(&self) -> u128 {
@@ -42,26 +35,8 @@ impl IterDeepNegamaxPlayer {
     }
 
     fn negamax(board: &Board, depth: u8, mut alpha: f32, mut beta: f32,
-            trans_table: Arc<RwLock<TranspositionTable>>, stop_rx: &mut Receiver<bool>, i_90: bool) -> (Option<Move>, f32, bool) {
+            trans_table: Arc<RwLock<TranspositionTable>>, stop_rx: &mut Receiver<bool>) -> (Option<Move>, f32, bool) {
         let original_alpha = alpha.clone();
-
-        let mut right_pos = false;
-        let mut wrong_pos = false;
-        let mut root_pos = false;
-        let right_b = Board::from_fen("R1b1Q1k1/5ppp/pB6/P2r4/8/N7/1P6/6K1 b - - 4 46".to_string());
-        let wrong_b = Board::from_fen("2R3k1/5ppp/pB6/P2r4/8/N7/1P6/4Q1K1 b - - 0 46".to_string());
-        let root_b = Board::from_fen("R1b3k1/5ppp/pB6/P2r4/8/N7/1P6/4Q1K1 w - - 3 46".to_string());
-        if board.get_zobrist() == right_b.get_zobrist() {
-            right_pos = true;
-            println!("Searching same zobrist key");
-        } else if board.get_zobrist() == wrong_b.get_zobrist() {
-            wrong_pos = true;
-            //println!("Searching wrong move zobrist key");
-        } else if board.get_zobrist() == root_b.get_zobrist() {
-            root_pos = true;
-            println!("Searching root node");
-            println!("Inherited beta: {}", beta);
-        }
 
         // Search for eval of greater depth, then either assign value if exact,
         // or adjust pruning cutoffs if hashed entry was a cutoff
@@ -73,9 +48,6 @@ impl IterDeepNegamaxPlayer {
                 let entry = cur_board_opt.unwrap();
                 match entry.flag {
                     ValueFlag::Exact => {
-                        if right_pos || root_pos || wrong_pos {
-                            println!("Return val, move from TT exact: {}, {}", entry.eval, entry.best_mv.as_ref().unwrap().to_uci(board));
-                        }
                         return (entry.best_mv, entry.eval, false);
                     },
                     ValueFlag::LowerBnd => {
@@ -87,9 +59,6 @@ impl IterDeepNegamaxPlayer {
                 }
 
                 if alpha >= beta {
-                    if right_pos || root_pos || wrong_pos {
-                        println!("Return val, move from TT cutoff: {}, {}", entry.eval, entry.best_mv.as_ref().unwrap().to_uci(board));
-                    }
                     return (entry.best_mv, entry.eval, false);
                 }
             } else if cur_board_opt.is_some() {
@@ -105,20 +74,11 @@ impl IterDeepNegamaxPlayer {
         let moves = Rules::get_all_moves(board);
         if moves.is_empty() {
             if Rules::is_in_check(&board) {
-                if right_pos {
-                    println!("Found mate at right pos");
-                }
                 return (None, f32::NEG_INFINITY, false);
-            }
-            if right_pos {
-                println!("Found stalemate at right pos?");
             }
             return (None, 0.0, false);
         }
         if board.get_halfmove_clock() > 50 {
-            if right_pos {
-                println!("Found draw at right pos?");
-            }
             return (None, 0.0, false);
         }
 
@@ -147,38 +107,20 @@ impl IterDeepNegamaxPlayer {
         }
         future_boards.sort_unstable_by(|b1, b2| b1.2.partial_cmp(&b2.2).unwrap());
 
-        if wrong_pos {
-            println!("Exploring downstream of wrong position");
-        }
-
 
         // Explore down tree and make cutoffs
         let mut value = f32::NEG_INFINITY;
         let mut best_mv_ind = 0;
         for i in 0..future_boards.len() {
             let future_board = &future_boards[i];
-            let (_, mut new_val, stopped) = Self::negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha, trans_table.clone(), stop_rx, i_90);
+            let (_, mut new_val, stopped) = Self::negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha, trans_table.clone(), stop_rx);
             new_val *= -1.0;
-
-            if root_pos {
-                if future_boards[i].1.to_uci(board).eq("a8c8") {
-                    println!("Evaluated wrong position from root node at {}, with beta of {}", new_val, beta);
-                } else if future_boards[i].1.to_uci(board).eq("e1e8") {
-                    println!("Evaluated right position from root node at {}", new_val);
-                }
-            }
 
             // Downstream results are incomplete. Cannot finish move update if stopped
             if stopped {
                 // Check out at least a couple candidates, otherwise search hasn't given new info anyway
                 if i > 3 {
-                    if i_90 && depth == 11 {
-                        println!("Returning stopped results with i > 3");
-                    }
                     return (Some(future_boards[best_mv_ind].1.clone()), value, true)
-                }
-                if i_90 && depth == 11 {
-                    println!("Returning stopped results with i < 3");
                 }
                 return (None, 0.0, true)
             }
@@ -190,9 +132,6 @@ impl IterDeepNegamaxPlayer {
 
             alpha = alpha.max(value);
             if alpha >= beta {
-                if root_pos {
-                    println!("Root position exploration cutoff with alpha of {}, best move of {}", alpha, future_boards[best_mv_ind].1.to_uci(board));
-                }
                 break;
             }
         }
@@ -208,10 +147,7 @@ impl IterDeepNegamaxPlayer {
             fullmove_clock: board.get_fullmove_clock(),
         };
         let mut t_tab = trans_table.write().unwrap();
-        let insert_success = t_tab.insert(new_entry);
-        if root_pos {
-            println!("Attempted to insert root pos in TT with val {}, best move {}, depth {}. Success: {}", value, future_boards[best_mv_ind].1.to_uci(board), depth, insert_success);
-        }
+        let _insert_success = t_tab.insert(new_entry);
 
         (Some(best_mv.clone()), value, false)
     }
@@ -235,24 +171,15 @@ impl IterDeepNegamaxPlayer {
     }
 
 
-    fn iteratively_deepen(board: &Board, trans_table: Arc<RwLock<TranspositionTable>>, mut stop_rx: Receiver<bool>, force_depth: Option<u8>, i_90: bool) -> Move {
+    fn iteratively_deepen(board: &Board, trans_table: Arc<RwLock<TranspositionTable>>, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> Move {
         let mut best_mv_val: (Option<Move>, f32) = (None, f32::NEG_INFINITY);
         for search_depth in 2..100 {
-            let (mv, val, stopped) = Self::negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, trans_table.clone(), &mut stop_rx, i_90);
-            if i_90 {
-                println!("Nega value {} with mv {}", val, mv.as_ref().unwrap().to_uci(board));
-            }
+            let (mv, val, stopped) = Self::negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, trans_table.clone(), &mut stop_rx);
             if stopped {
-                println!("Stopped during search depth of {}", search_depth);
+                //println!("Stopped during search depth of {}", search_depth);
                 if mv.is_some() && val > best_mv_val.1 {
-                    if i_90 {
-                        println!("Returning partial search result");
-                    }
                     return mv.unwrap();
                 } else {
-                    if i_90 {
-                        println!("Throwing away partial search result");
-                    }
                     return best_mv_val.0.unwrap();
                 }
             }
@@ -291,10 +218,9 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
             let fd = self.force_depth.clone();
             let b = board.clone();
             let tab = self.trans_table.clone();
-            let i_90 = self.i_90.clone();
             let (s_tx, s_rx) = mpsc::channel();
             self.search_stop_tx = Some(s_tx);
-            self.compute_thread_handle = Some(thread::spawn(move || Self::iteratively_deepen(&b, tab, s_rx, fd, i_90)));
+            self.compute_thread_handle = Some(thread::spawn(move || Self::iteratively_deepen(&b, tab, s_rx, fd)));
             return (None, [false; 64]);
         }
         if self.compute_thread_handle.as_ref().unwrap().is_finished() {
@@ -342,8 +268,6 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
 
 #[cfg(test)]
 mod iter_deep_test {
-    use std::time::Instant;
-
     use crate::{engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move, rules::Rules}, ai::guiplayer::GuiPlayer};
 
     use super::IterDeepNegamaxPlayer;
@@ -440,45 +364,5 @@ mod iter_deep_test {
         //p.set_player_time(14127);
         let mv = p.get_move(&b).0.unwrap();
         assert_eq!(mv.to_uci(&b), "a8d5");
-    }
-
-    #[test]
-    fn hopefully_replicate_blunder() {
-        let move_list = vec!["e2e3", "b8c6", "f1e2", "d7d5", "e1f1", "e7e5", "a2a4", "g8f6", "g2g4", "c8e6", "d2d3", "f8c5", "g4g5",
-            "f6d7", "h2h3", "d8g5", "h3h4", "g5f5", "d3d4", "e5d4", "e2d3", "f5e5", "g1f3", "d4e3", "f3e5", "d7e5", "f2e3", "e5d3",
-            "c2d3", "e8g8", "f1g1", "c6e5", "d1c2", "e5f3", "g1g2", "c5b6", "g2f3", "a8e8", "h1h2", "e6f5", "c2b3", "f5e6", "f3g2",
-            "d5d4", "b3b5", "d4e3", "b1c3", "a7a6", "b5h5", "b6d4", "c3b1", "d4b6", "a4a5", "b6d4", "g2h1", "e8d8", "h2c2", "d4f6",
-            "c2c7", "d8d3", "h1g1", "d3d4", "c7b7", "d4e4", "b7a7", "e4c4", "b1a3", "c4c6", "h5e2", "f6h4", "c1e3", "h4f6", "e2g2",
-            "f8c8", "a1f1", "f6e5", "f1e1", "c6d6", "g2f2", "c8d8", "e3b6", "d6d3", "e1e5", "d3d1", "e5e1", "d1e1", "f2e1", "d8d5",
-            "a7a8", "e6c8", "a8c8", "d5d8", "b6d8", "h7h5", "e1e2", "f7f5", "d8h4", "g8f7", "e2e5", "f7g6", "c8h8", "g6f7", "h8c8",
-            "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8", "g6f7",
-            "h8c8", "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8",
-            "g6f7", "h8c8", "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8", "g6f7", "h8c8", "f7g6", "c8h8", "g6f7", "h8c8"];
-
-        let mut b = Board::starting_pos();
-        let mut p = IterDeepNegamaxPlayer::new(None);
-        let mut p_time = 125000;
-        p.set_player_time(p_time);
-
-        for i in 0..move_list.len() {
-            let mv = Move::from_uci(move_list[i].to_string(), &b);
-            if i % 2 == 1 {
-                b = b.apply_move(&mv);
-                continue;
-            }
-
-            let timer = Instant::now();
-            p.set_i_90(i == 90);
-            let chosen_mv = p.get_move(&b).0.unwrap();
-            p_time -= timer.elapsed().as_millis() as u32;
-            p.set_player_time(p_time);
-            if chosen_mv.to_uci(&b).ne(move_list[i]) {
-                println!("Chosen moves diverged at i={}, expected {} got {}. Forcing game move", i, move_list[i], chosen_mv.to_uci(&b));
-            }
-            if i == 90 {
-                println!("Should have chosen e1e8 for mate here");
-            }
-            b = b.apply_move(&mv);
-        }
     }
 }
