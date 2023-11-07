@@ -185,6 +185,8 @@ impl IterDeepNegamaxPlayer {
             }
             best_mv_val = (mv, val);
             if val == f32::INFINITY {
+                // A deeper forced checkmate cannot beat current checkmate. In fact, its worse.
+                // But stored deeper TT values can poison us out of finding mate in later searches
                 break;
             }
 
@@ -229,8 +231,8 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
             self.search_stop_tx = None;
 
             let mut t_tab = self.trans_table.write().unwrap();
-            //println!("Transposition table size: {} bytes", t_tab.get_size());
-            //println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
+            println!("Transposition table size: {} bytes", t_tab.get_size());
+            println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
             t_tab.clear_stats();
 
             return (Some(res_thread.unwrap().join().unwrap()), [false; 64])
