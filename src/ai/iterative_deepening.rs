@@ -1,6 +1,6 @@
 use std::{thread::{JoinHandle, self}, sync::{Arc, RwLock, mpsc::{Sender, Receiver, self}}, time::Instant};
 
-use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, piece::PieceColor, rules::Rules, board_serdes::BoardSerDes};
+use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, piece::PieceColor, rules::Rules};
 
 use super::{guiplayer::GuiPlayer, eval::eval_board};
 
@@ -40,6 +40,7 @@ impl IterDeepNegamaxPlayer {
 
         // Search for eval of greater depth, then either assign value if exact,
         // or adjust pruning cutoffs if hashed entry was a cutoff
+        // If not of greater depth, store previous best move for sorting
         let mut prev_best_mv: Option<Move> = None;
         {
             let mut t_tab = trans_table.write().unwrap();
@@ -152,6 +153,7 @@ impl IterDeepNegamaxPlayer {
         (Some(best_mv.clone()), value, false)
     }
 
+    #[allow(dead_code)]
     fn evaluate_board(board: &Board) -> f32 {
         let white_eval = (board.get_white_material() - board.get_black_material()) / 103.0;
         if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
@@ -184,8 +186,9 @@ impl IterDeepNegamaxPlayer {
                 }
             }
             best_mv_val = (mv, val);
-
             if val == f32::INFINITY {
+                // A deeper forced checkmate cannot beat current checkmate. In fact, its worse.
+                // But stored deeper TT values can poison us out of finding mate in later searches
                 break;
             }
 
@@ -229,8 +232,8 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
             self.search_stop_tx = None;
 
             let mut t_tab = self.trans_table.write().unwrap();
-            //println!("Transposition table size: {} bytes", t_tab.get_size());
-            //println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
+            println!("Transposition table size: {} bytes", t_tab.get_size());
+            println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
             t_tab.clear_stats();
 
             return (Some(res_thread.unwrap().join().unwrap()), [false; 64])
@@ -264,11 +267,25 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
     fn set_player_time(&mut self, remaining_time: u32) {
         self.remaining_time = remaining_time;
     }
+
+    fn try_stop_search(&mut self) -> bool {
+        if self.search_stop_tx.is_none() {
+            return false;
+        }
+        let _ = self.search_stop_tx.as_mut().unwrap().send(true);
+        true
+    }
+
+    fn reset(&mut self) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.clear_stats();
+        tt_lock.clear_table();
+    }
 }
 
 #[cfg(test)]
 mod iter_deep_test {
-    use crate::{engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move, rules::Rules}, ai::guiplayer::GuiPlayer};
+    use crate::{engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move}, ai::guiplayer::GuiPlayer};
 
     use super::IterDeepNegamaxPlayer;
 

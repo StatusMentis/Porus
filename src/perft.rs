@@ -1,17 +1,71 @@
 
-mod engine;
 mod ai;
+mod engine;
 
 use std::time::Instant;
 
-use crate::engine::{board::Board, board_serdes::BoardSerDes, rules::Rules};
+use crate::{engine::{board::Board, board_serdes::BoardSerDes, rules::Rules}, ai::{iterative_deepening::IterDeepNegamaxPlayer, guiplayer::GuiPlayer}};
 
 fn main() {
+    search_bench();
+
+    println!();
+
     bulk_bench();
 
     println!();
     
     non_bulk_bench();
+}
+
+fn search_bench() {
+    let mut player = IterDeepNegamaxPlayer::new(None);
+    println!("Running search perft sequence on player {}", player.get_id());
+    let search_timer = Instant::now();
+    
+    // Startpos
+    println!("Running forced-depth search (8) for rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+    player = IterDeepNegamaxPlayer::new(Some(8));
+    //player.force_depth(Some(7));
+    let b = Board::starting_pos();
+    let instance_timer = Instant::now();
+    let _ = player.get_move(&b);
+    println!("Search depth of 8 in {:.2?}", instance_timer.elapsed());
+
+    println!("Running forced-depth search (8) for r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -");
+    let b = Board::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -".to_string());
+    player = IterDeepNegamaxPlayer::new(Some(8));
+    //player.force_depth(Some(7));
+    let instance_timer = Instant::now();
+    let _ = player.get_move(&b);
+    println!("Search depth of 8 in {:.2?}", instance_timer.elapsed());
+
+    println!("Running forced-depth search (12) for 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -");
+    let b = Board::from_fen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -".to_string());
+    player = IterDeepNegamaxPlayer::new(Some(12));
+    //player.force_depth(Some(7));
+    let instance_timer = Instant::now();
+    let _ = player.get_move(&b);
+    println!("Search depth of 12 in {:.2?}", instance_timer.elapsed());
+
+    println!("Running forced-depth search (9) for r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1");
+    let b = Board::from_fen("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1".to_string());
+    player = IterDeepNegamaxPlayer::new(Some(9));
+    //player.force_depth(Some(7));
+    let instance_timer = Instant::now();
+    let _ = player.get_move(&b);
+    println!("Search depth of 9 in {:.2?}", instance_timer.elapsed());
+
+    println!("Running forced-depth search (8) for rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8");
+    let b = Board::from_fen("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8".to_string());
+    player = IterDeepNegamaxPlayer::new(Some(8));
+    //player.force_depth(Some(7));
+    let instance_timer = Instant::now();
+    let _ = player.get_move(&b);
+    println!("Search depth of 8 in {:.2?}", instance_timer.elapsed());
+
+    println!();
+    println!("Search perft finished in {:.2?}", search_timer.elapsed());
 }
 
 fn bulk_bench() {

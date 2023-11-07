@@ -33,27 +33,24 @@ fn poll_std_in(in_reflect: mpsc::Sender<String>) {
 struct UCIReplThread {
     board: Board,
     player: Box<dyn GuiPlayer + Send>,
-    rx: mpsc::Receiver<String>,
-    stop_tx: Option<mpsc::Sender<bool>>,
+    cmd_rx: mpsc::Receiver<String>,
     command_queue: VecDeque<String>,
 }
 
 impl UCIReplThread {
-    pub fn new(player: Box<dyn GuiPlayer + Send>, rx: mpsc::Receiver<String>) -> Self {
-        UCIReplThread { board: Board::starting_pos(), player, rx, stop_tx: None, command_queue: VecDeque::new() }
+    pub fn new(player: Box<dyn GuiPlayer + Send>, cmd_rx: mpsc::Receiver<String>) -> Self {
+        UCIReplThread { board: Board::starting_pos(), player, cmd_rx, command_queue: VecDeque::new() }
     }
 
     pub fn listen(mut self) {
         self.setup();
 
         loop {
-            let recv = self.rx.try_recv();
+            let recv = self.cmd_rx.try_recv();
             if recv.is_ok() {
                 let msg = recv.unwrap();
                 if msg.as_str().eq("stop") {
-                    if self.stop_tx.is_some() {
-                        let _ = self.stop_tx.as_ref().unwrap().send(true);
-                    }
+                    let _ = self.player.try_stop_search();
                 } else {
                     self.command_queue.push_back(msg);
                 }
@@ -63,7 +60,6 @@ impl UCIReplThread {
                 let (mv, _) = self.player.poll_get_move_async(&self.board);
                 if mv.is_some() {
                     println!("bestmove {}", mv.unwrap().to_uci(&self.board));
-                    self.stop_tx = None;
                 }
                 continue;
             }
@@ -105,10 +101,9 @@ impl UCIReplThread {
                     }
                 },
                 "go" => {
-                    // TODO: Implement stopping better
-                    let (stop_tx, _stop_rx): (mpsc::Sender<bool>, mpsc::Receiver<bool>) = mpsc::channel();
-                    self.stop_tx = Some(stop_tx);
-                    if self.board.get_player_turn() == PieceColor::White {
+                    if sep_command.len() == 1 || sep_command[1].eq("infinite") {
+                        self.player.set_player_time(u32::MAX);
+                    } else if self.board.get_player_turn() == PieceColor::White {
                         for i in 1..sep_command.len() {
                             if sep_command[i].eq("wtime") {
                                 let time_ms = sep_command[i+1].parse::<u32>().unwrap();
@@ -132,11 +127,10 @@ impl UCIReplThread {
                     let _ = self.player.poll_get_move_async(&self.board);
                 },
                 "ucinewgame" => {
-                    // Don't have to do anything for now. Can't reset to startpos because
-                    // this message isn't gauranteed by the standard. 
+                    self.player.reset();
                 },
                 "stop" => {
-                    // Taken care of separately above
+                    // Taken care of separately above, so not blocked by search polling
                 },
                 "quit" => {
                     break;
