@@ -40,6 +40,8 @@ impl IterDeepNegamaxPlayer {
 
         // Search for eval of greater depth, then either assign value if exact,
         // or adjust pruning cutoffs if hashed entry was a cutoff
+        // If not of greater depth, store previous best move for sorting
+        let mut prev_best_mv: Option<Move> = None;
         {
             let mut t_tab = trans_table.write().unwrap();
             let cur_board_opt = t_tab.get(board.get_zobrist());
@@ -60,6 +62,8 @@ impl IterDeepNegamaxPlayer {
                 if alpha >= beta {
                     return (entry.best_mv, entry.eval, false);
                 }
+            } else if cur_board_opt.is_some() {
+                prev_best_mv = cur_board_opt.unwrap().best_mv;
             }
         }
 
@@ -84,7 +88,11 @@ impl IterDeepNegamaxPlayer {
         for mv in &moves {
             let fut_board = board.apply_move(mv);
             let eval;
-            if depth > 1 {
+            if prev_best_mv.is_some() && prev_best_mv.as_ref().unwrap().to_uci(board).eq(&mv.to_uci(board)) {
+                // Always take previous best move as first. Sometimes not recognized as best if results in checkmate or stalemate.
+                // Anything that doesn't write new entry
+                eval = f32::NEG_INFINITY;
+            } else if depth > 1 {
                 let mut t_tab = trans_table.write().unwrap();
                 let trans_entry = t_tab.get(fut_board.get_zobrist());
                 if trans_entry.is_none() {
@@ -176,6 +184,9 @@ impl IterDeepNegamaxPlayer {
                 }
             }
             best_mv_val = (mv, val);
+            if val == f32::INFINITY {
+                break;
+            }
 
             if force_depth.is_some() {
                 if search_depth == force_depth.unwrap() {
