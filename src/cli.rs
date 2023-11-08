@@ -89,7 +89,7 @@ pub fn compare_ai_vs() {
     let timer = Instant::now();
     let mut tot_moves = 0;
 
-    let n_games = 500;
+    let n_games = 5;
     for _ in 0..n_games {
         let (mut outcome, tot_turns, flip_color) = run_game_vs();
         if flip_color {
@@ -122,7 +122,7 @@ pub fn run_game_vs() -> (i8, u16, bool) {
 
     // Player 2
     //let mut black_player = LocalUciPlayer::new("/home/zack/Desktop/megalodon/build/Megalodon");
-    let mut black_player: Box<dyn GuiPlayer> = Box::new(LocalUciPlayer::new("/home/zack/Desktop/megalodon/build/Megalodon"));
+    let mut black_player: Box<dyn GuiPlayer> = Box::new(LocalUciPlayer::new("/home/zack/Desktop/belofte/dist/Linux-x86-64/belofte-2.1.3"));
     //let mut black_player: Box<dyn GuiPlayer> = Box::new(MiniMaxGuiPlayer::new());
     
 

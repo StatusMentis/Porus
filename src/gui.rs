@@ -75,7 +75,7 @@ impl GuiBuilder {
             //board : Board::from_fen("8/8/3k4/8/8/3K4/8/8 w - - 2 8".to_string()),
             board : Board::starting_pos(),
             white_player : Box::new(IterDeepNegamaxPlayer::new(None)),
-            black_player : Box::new(LocalUciPlayer::new("/home/zack/Desktop/megalodon/build/Megalodon")),
+            black_player : Box::new(LocalUciPlayer::new("/usr/local/bin/IterDeepClient/uci")),
             highlight_info: [false; 64],
             game_done : false,
 

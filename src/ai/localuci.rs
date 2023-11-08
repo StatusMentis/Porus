@@ -1,4 +1,4 @@
-use std::{process::{Child, Stdio}, thread::{JoinHandle, self}, io::{BufReader, Write, BufRead}};
+use std::{process::{Child, Stdio}, thread::{JoinHandle, self, sleep}, io::{BufReader, Write, BufRead}, time::Duration};
 
 use crate::engine::{chess_move::Move, board::Board, board_serdes::BoardSerDes};
 
@@ -16,8 +16,10 @@ pub struct LocalUciPlayer {
 impl LocalUciPlayer {
     #[allow(dead_code)]
     pub fn new(player_bin_loc: &str) -> Self {
-        let child_player = std::process::Command::new(player_bin_loc)
+        let mut child_player = std::process::Command::new(player_bin_loc)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let _ = child_player.stdin.as_mut().unwrap().write_all(("uci\n").as_bytes());
+        sleep(Duration::from_millis(50));
         LocalUciPlayer {
             child_player_process: Some(child_player),
             moves_from_start: vec![],
