@@ -14,6 +14,7 @@ pub struct Move {
 }
 
 impl Move {
+    #[allow(dead_code)]
     pub fn to_uci(&self, board: &Board) -> String {
         let from_loc = board.get_piece_loc_by_index(self.moving_piece_index);
         let mut mv_str = Board::loc_to_rank_file(from_loc) + Board::loc_to_rank_file(self.to_loc_index).as_str();
@@ -39,6 +40,7 @@ impl Move {
         mv_str
     }
 
+    #[allow(dead_code)]
     pub fn from_uci(move_str: String, board: &Board) -> Self {
         let (from_str, mut to_str) = move_str.split_at(2);
         let mut promo_str = "";

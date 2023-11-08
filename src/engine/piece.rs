@@ -2,7 +2,7 @@ use std::{mem::transmute, ops::Not};
 
 
 #[repr(u8)]
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 pub enum PieceColor {
     White = 0,
     Black = 0b00001000
@@ -25,7 +25,7 @@ impl Not for PieceColor {
 
 
 #[repr(u8)]
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 pub enum PieceType {
     None,
     King,

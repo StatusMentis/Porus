@@ -4,3 +4,4 @@ pub mod chess_move;
 pub mod piece;
 pub mod rules;
 pub mod bitboard;
+pub mod transposition;

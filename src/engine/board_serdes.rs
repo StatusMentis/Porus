@@ -8,8 +8,6 @@ pub trait BoardSerDes {
 
     fn from_fen(fen_state: String) -> Board;
     fn to_fen(&self) -> String;
-
-    fn to_zobrist(&self) -> u64;
 }
 
 impl BoardSerDes for Board {
@@ -251,9 +249,17 @@ impl BoardSerDes for Board {
             if none_count > 0 {
                 fen += &none_count.to_string();
             }
-            fen.push('/');
+            if y != 0 {
+                fen.push('/');
+            }
         }
         fen.push(' ');
+
+        if self.get_player_turn() == PieceColor::White {
+            fen += "w ";
+        } else {
+            fen += "b ";
+        }
 
         let mut some_castle_right = false;
         if self.get_player_turn() == PieceColor::White {
@@ -300,7 +306,7 @@ impl BoardSerDes for Board {
         if self.get_passantable() == 64 {
             fen.push('-');
         } else {
-            fen += &self.get_passantable().to_string();
+            fen += Board::loc_to_rank_file(self.get_passantable()).as_str();
         }
 
         fen.push(' ');
@@ -313,8 +319,71 @@ impl BoardSerDes for Board {
 
         fen
     }
+}
 
-    fn to_zobrist(&self) -> u64 {
-        todo!()
+#[cfg(test)]
+mod board_serdes_test {
+    use crate::engine::{board::Board, board_serdes::BoardSerDes, piece::{PieceColor, PieceType}};
+
+    #[test]
+    fn from_fen_test() {
+        let perft_6_fen = "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - e3 0 10".to_string();
+        let b = Board::from_fen(perft_6_fen);
+
+        assert_eq!(b.get_piece_at_index(11).get_piece_type(), PieceType::None);
+        assert_eq!(b.get_piece_at_index(62).get_piece_type(), PieceType::King);
+        assert_eq!(b.get_piece_at_index(18).get_piece_type(), PieceType::Knight);
+        assert_eq!(b.get_piece_at_index(34).get_piece_type(), PieceType::Bishop);
+        assert_eq!(b.get_piece_at_index(34).get_color(), PieceColor::Black);
+        assert_eq!(b.get_piece_at_index(0).get_color(), PieceColor::White);
+
+        assert_eq!(b.get_player_turn(), PieceColor::White);
+
+        assert!(!b.get_left_castle_rights());
+        assert!(!b.get_right_castle_rights());
+
+        assert_eq!(b.get_halfmove_clock(), 0);
+        assert_eq!(b.get_fullmove_clock(), 10);
+
+        assert_eq!(b.get_passantable(), 20);
+
+        let queen_me_fen = "r2qk2r/qqq1qqqq/3r4/8/8/3R4/QQQ1QQQQ/R2QK2R b KQkq - 20 30".to_string();
+        let b = Board::from_fen(queen_me_fen);
+
+        assert_eq!(b.get_piece_at_index(11).get_piece_type(), PieceType::None);
+        assert_eq!(b.get_piece_at_index(19).get_piece_type(), PieceType::Rook);
+        assert_eq!(b.get_piece_at_index(14).get_piece_type(), PieceType::Queen);
+        assert_eq!(b.get_piece_at_index(0).get_piece_type(), PieceType::Rook);
+        assert_eq!(b.get_piece_at_index(3).get_piece_type(), PieceType::Queen);
+        assert_eq!(b.get_piece_at_index(3).get_color(), PieceColor::White);
+        assert_eq!(b.get_piece_at_index(49).get_piece_type(), PieceType::Queen);
+        assert_eq!(b.get_piece_at_index(49).get_color(), PieceColor::Black);
+
+        assert_eq!(b.get_piece_loc_by_index(8), 9);
+        assert_eq!(b.get_piece_loc_by_index(15), 7);
+        assert_eq!(b.get_piece_loc_by_index(14), 3);
+        assert_eq!(b.get_piece_loc_by_index(12), 14);
+        assert_eq!(b.get_piece_loc_by_index(25), 49);
+
+        assert_eq!(b.get_player_turn(), PieceColor::Black);
+
+        assert!(b.get_left_castle_rights());
+        assert!(b.get_right_castle_rights());
+
+        assert_eq!(b.get_halfmove_clock(), 20);
+        assert_eq!(b.get_fullmove_clock(), 30);
+
+        assert_eq!(b.get_passantable(), 64);
+    }
+
+    #[test]
+    fn to_fen_test() {
+        let perft_6_fen = "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - e3 0 10".to_string();
+        let b = Board::from_fen(perft_6_fen.clone());
+        assert_eq!(b.to_fen(), perft_6_fen);
+
+        let queen_me_fen = "r2qk2r/qqq1qqqq/3r4/8/8/3R4/QQQ1QQQQ/R2QK2R b KQkq - 20 30".to_string();
+        let b = Board::from_fen(queen_me_fen.clone());
+        assert_eq!(b.to_fen(), queen_me_fen)
     }
 }

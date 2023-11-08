@@ -9,7 +9,8 @@ mod ai;
 mod engine;
 
 #[allow(unused_imports)]
-use crate::ai::player::{GuiPlayer, HumanGuiPlayer, MiniMaxGuiPlayer, ABGuiPlayer, LocalUciPlayer};
+use crate::ai::{guiplayer::GuiPlayer, human::HumanGuiPlayer, minimax::MiniMaxGuiPlayer,
+    negamax::{ABTransGuiPlayer, ABGuiPlayer}, localuci::LocalUciPlayer, iterative_deepening::IterDeepNegamaxPlayer};
 use crate::engine::{rules::Rules, board::Board, piece::{Piece, PieceColor}, board_serdes::BoardSerDes};
 
 
@@ -33,6 +34,7 @@ struct Model {
     w_time: u32,
     b_time: u32,
     move_timer: Instant,
+    uci_move_list: Vec<String>,
 
     game_done: bool,
 }
@@ -72,14 +74,15 @@ impl GuiBuilder {
             piece_textures,
             //board : Board::from_fen("8/8/3k4/8/8/3K4/8/8 w - - 2 8".to_string()),
             board : Board::starting_pos(),
-            white_player : Box::new(HumanGuiPlayer::new()),
-            black_player : Box::new(LocalUciPlayer::new("/usr/local/bin/ABUciClient/uci")),
+            white_player : Box::new(IterDeepNegamaxPlayer::new(None)),
+            black_player : Box::new(LocalUciPlayer::new("/usr/local/bin/IterDeepClient/uci")),
             highlight_info: [false; 64],
             game_done : false,
 
             w_time: 125000,
             b_time: 125000,
             move_timer: Instant::now(),
+            uci_move_list: vec![],
         };
         m.white_player.handle_opponent_board_update(&m.board, None);
         m.white_player.set_player_time(m.w_time);
@@ -95,10 +98,14 @@ impl GuiBuilder {
         if model.board.get_player_turn() == PieceColor::White {
             let (mv, new_highlight) = model.white_player.poll_get_move_async(&model.board);
             if mv.is_some() {
+                let uci_move = mv.as_ref().unwrap().to_uci(&model.board);
+                println!("White moves {}", uci_move);
+                model.uci_move_list.push(uci_move);
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.black_player.handle_opponent_board_update(&model.board, mv.as_ref());
 
                 let m_time = model.move_timer.elapsed().as_millis() as u32;
+                println!("White moved in {} millis", m_time);
                 if m_time > model.w_time {
                     Self::handle_game_end(model, 1);
                     return;
@@ -111,10 +118,14 @@ impl GuiBuilder {
         } else {
             let (mv, new_highlight) = model.black_player.poll_get_move_async(&model.board);
             if mv.is_some() {
+                let uci_move = mv.as_ref().unwrap().to_uci(&model.board);
+                println!("Black moves {}", uci_move);
+                model.uci_move_list.push(uci_move);
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.white_player.handle_opponent_board_update(&model.board, mv.as_ref());
 
                 let m_time = model.move_timer.elapsed().as_millis() as u32;
+                println!("Black moved in {} millis", m_time);
                 if m_time > model.b_time {
                     Self::handle_game_end(model, -1);
                     return;
@@ -150,6 +161,8 @@ impl GuiBuilder {
 
             }
         }
+        println!("Move sequence:");
+        println!("{}", model.uci_move_list.join(", "))
     }
 
     fn window_event(app: &App, model: &mut Model, event: WindowEvent) {
