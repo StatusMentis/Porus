@@ -135,6 +135,7 @@ pub struct TranspositionTable {
     hash_size: u64,
 
     table: HashMap<u32, TranspositionEntry>,
+    repitition_table: HashMap<u64, u8>,
 
     hits: u64,
     requests: u64,
@@ -152,6 +153,7 @@ impl TranspositionTable {
         TranspositionTable {
             hash_size: size_in_bytes / entry_size as u64,
             table: HashMap::new(),
+            repitition_table: HashMap::new(),
             hits: 0, requests: 0,
             replacements: 0, inserts: 0, in_fail: 0
         }
@@ -194,6 +196,24 @@ impl TranspositionTable {
         None
     }
 
+    pub fn record_seen_position(&mut self, zobrist_key: u64) {
+        let opt_cnt = self.repitition_table.get(&zobrist_key);
+        if opt_cnt.is_none() {
+            self.repitition_table.insert(zobrist_key, 1);
+        } else {
+            self.repitition_table.insert(zobrist_key, opt_cnt.unwrap() + 1);
+        }
+    }
+
+    pub fn get_seen_count(&self, zobrist_key: u64) -> u8 {
+        let opt_cnt = self.repitition_table.get(&zobrist_key);
+        if opt_cnt.is_none() {
+            return 0;
+        } else {
+            return opt_cnt.unwrap().clone();
+        }
+    }
+
     pub fn get_size(&self) -> u32 {
         (self.table.capacity() * (std::mem::size_of::<TranspositionEntry>()
             + std::mem::size_of::<u32>() + std::mem::size_of::<u64>())) as u32
@@ -221,6 +241,7 @@ impl TranspositionTable {
 
     pub fn clear_table(&mut self) {
         self.table.clear();
+        self.repitition_table.clear();
     }
 }
 

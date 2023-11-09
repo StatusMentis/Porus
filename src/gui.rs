@@ -2,6 +2,8 @@
 use std::env;
 use std::time::Instant;
 
+use ai::eval::{eval_board, simple_mat_eval};
+use engine::transposition::TranspositionTable;
 use nannou::{prelude::*, image};
 use nannou::color::rgb_u32;
 
@@ -28,6 +30,7 @@ pub struct GuiBuilder;
 struct Model {
     piece_textures: [Option<wgpu::Texture>; 12],
     board: Board,
+    repetition_table: TranspositionTable,
     highlight_info: [bool; 64],
     white_player: Box<dyn GuiPlayer>,
     black_player: Box<dyn GuiPlayer>,
@@ -73,10 +76,10 @@ impl GuiBuilder {
 
         let mut m = Model {
             piece_textures,
-            //board : Board::from_fen("8/8/3k4/8/8/3K4/8/8 w - - 2 8".to_string()),
             board : Board::starting_pos(),
-            white_player : Box::new(IterDeepNegamaxPlayer::new(None)),
-            black_player : Box::new(LocalUciPlayer::new("/home/zack/Desktop/PurplePanda/PurplePanda.exe")),
+            repetition_table: TranspositionTable::new(0),
+            black_player : Box::new(IterDeepNegamaxPlayer::new(None, eval_board)),
+            white_player : Box::new(IterDeepNegamaxPlayer::new(None, simple_mat_eval)),
             highlight_info: [false; 64],
             game_done : false,
 
@@ -104,6 +107,10 @@ impl GuiBuilder {
                 model.uci_move_list.push(uci_move);
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.black_player.handle_opponent_board_update(&model.board, mv.as_ref());
+                model.repetition_table.record_seen_position(model.board.get_zobrist());
+                if model.repetition_table.get_seen_count(model.board.get_zobrist()) > 2 {
+                    Self::handle_game_end(model, -2)
+                }
 
                 let m_time = model.move_timer.elapsed().as_millis() as u32;
                 println!("White moved in {} millis", m_time);
@@ -126,6 +133,10 @@ impl GuiBuilder {
                 model.uci_move_list.push(uci_move);
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.white_player.handle_opponent_board_update(&model.board, mv.as_ref());
+                model.repetition_table.record_seen_position(model.board.get_zobrist());
+                if model.repetition_table.get_seen_count(model.board.get_zobrist()) > 2 {
+                    Self::handle_game_end(model, -2)
+                }
 
                 let m_time = model.move_timer.elapsed().as_millis() as u32;
                 println!("Black moved in {} millis", m_time);
