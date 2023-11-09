@@ -169,6 +169,14 @@ impl GuiPlayer for ABGuiPlayer {
     fn reset(&mut self) {
         
     }
+
+    fn update_game_history(&mut self, _zobrist: u64) {
+
+    }
+
+    fn reset_game_history(&mut self) {
+
+    }
 }
 
 
@@ -406,5 +414,15 @@ impl GuiPlayer for ABTransGuiPlayer {
         let mut tt_lock = self.trans_table.write().unwrap();
         tt_lock.clear_stats();
         tt_lock.clear_table();
+    }
+
+    fn update_game_history(&mut self, zobrist: u64) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.record_seen_position(zobrist);
+    }
+
+    fn reset_game_history(&mut self) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.clear_seen();
     }
 }

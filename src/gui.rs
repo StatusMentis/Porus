@@ -2,6 +2,7 @@
 use std::env;
 use std::time::Instant;
 
+#[allow(unused_imports)]
 use ai::eval::{eval_board, simple_mat_eval};
 use engine::transposition::TranspositionTable;
 use nannou::{prelude::*, image};
@@ -78,8 +79,8 @@ impl GuiBuilder {
             piece_textures,
             board : Board::starting_pos(),
             repetition_table: TranspositionTable::new(0),
-            black_player : Box::new(IterDeepNegamaxPlayer::new(None, eval_board)),
-            white_player : Box::new(IterDeepNegamaxPlayer::new(None, simple_mat_eval)),
+            black_player : Box::new(LocalUciPlayer::new("/usr/local/bin/IterDeepClient/uci")),
+            white_player : Box::new(IterDeepNegamaxPlayer::new(None, eval_board)),
             highlight_info: [false; 64],
             game_done : false,
 
@@ -105,6 +106,8 @@ impl GuiBuilder {
                 let uci_move = mv.as_ref().unwrap().to_uci(&model.board);
                 println!("White moves {}", uci_move);
                 model.uci_move_list.push(uci_move);
+                model.white_player.update_game_history(model.board.get_zobrist());
+                model.black_player.update_game_history(model.board.get_zobrist());
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.black_player.handle_opponent_board_update(&model.board, mv.as_ref());
                 model.repetition_table.record_seen_position(model.board.get_zobrist());
@@ -131,6 +134,8 @@ impl GuiBuilder {
                 let uci_move = mv.as_ref().unwrap().to_uci(&model.board);
                 println!("Black moves {}", uci_move);
                 model.uci_move_list.push(uci_move);
+                model.white_player.update_game_history(model.board.get_zobrist());
+                model.black_player.update_game_history(model.board.get_zobrist());
                 model.board = model.board.apply_move(mv.as_ref().unwrap());
                 model.white_player.handle_opponent_board_update(&model.board, mv.as_ref());
                 model.repetition_table.record_seen_position(model.board.get_zobrist());

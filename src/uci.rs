@@ -95,7 +95,11 @@ impl UCIReplThread {
                         self.board = Board::starting_pos();
                         moves_list_start = 3;
                     }
+                    // Needs to happen regardless of position input style
+                    self.player.reset_game_history();
+                    
                     for i in moves_list_start..sep_command.len() {
+                        self.player.update_game_history(self.board.get_zobrist());
                         let mv = Move::from_uci(sep_command[i].to_string(), &self.board);
                         self.board = self.board.apply_move(&mv);
                     }

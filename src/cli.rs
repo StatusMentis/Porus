@@ -85,6 +85,8 @@ pub fn run_game_vs() -> (i8, u16, bool) {
         if board.get_player_turn() == PieceColor::White {
             let (mv, _) = white_player.poll_get_move_async(&board);
             if mv.is_some() {
+                white_player.update_game_history(board.get_zobrist());
+                black_player.update_game_history(board.get_zobrist());
                 board = board.apply_move(mv.as_ref().unwrap());
                 repetition_table.record_seen_position(board.get_zobrist());
                 if repetition_table.get_seen_count(board.get_zobrist()) > 2 {
@@ -109,6 +111,8 @@ pub fn run_game_vs() -> (i8, u16, bool) {
         } else {
             let (mv, _) = black_player.poll_get_move_async(&board);
             if mv.is_some() {
+                white_player.update_game_history(board.get_zobrist());
+                black_player.update_game_history(board.get_zobrist());
                 board = board.apply_move(mv.as_ref().unwrap());
                 repetition_table.record_seen_position(board.get_zobrist());
                 if repetition_table.get_seen_count(board.get_zobrist()) > 2 {

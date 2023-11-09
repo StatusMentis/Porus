@@ -243,6 +243,10 @@ impl TranspositionTable {
         self.table.clear();
         self.repitition_table.clear();
     }
+
+    pub fn clear_seen(&mut self) {
+        self.repitition_table.clear();
+    }
 }
 
 

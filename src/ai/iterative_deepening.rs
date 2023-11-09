@@ -239,12 +239,6 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
             -> (Option<Move>, [bool; 64]) {
         if self.compute_thread_handle.is_none() {
             self.move_timer = Instant::now();
-            
-            {
-                let mut t_tab = self.trans_table.write().unwrap();
-                t_tab.record_seen_position(board.get_zobrist());
-            }
-
             let fd = self.force_depth.clone();
             let b = board.clone();
             let mut thread_player = self.get_thread_clone();
@@ -264,7 +258,6 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
             t_tab.clear_stats();
 
             let mv = res_thread.unwrap().join().unwrap();
-            t_tab.record_seen_position(board.apply_move(&mv).get_zobrist());
 
             return (Some(mv), [false; 64])
         }
@@ -310,6 +303,16 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
         let mut tt_lock = self.trans_table.write().unwrap();
         tt_lock.clear_stats();
         tt_lock.clear_table();
+    }
+
+    fn update_game_history(&mut self, zobrist: u64) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.record_seen_position(zobrist);
+    }
+
+    fn reset_game_history(&mut self) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.clear_seen();
     }
 }
 
@@ -413,12 +416,30 @@ mod iter_deep_test {
         assert_eq!(mv.to_uci(&b), "a8d5");
     }
 
+    #[ignore]
     #[test]
     fn willingness_to_draw_test() {
-        let b = Board::from_fen("rnb3k1/1ppp2p1/1q2p2p/3n4/6P1/P1Pr2NQ/2P4P/RNK4R b - - 49 46".to_string());
+        let mv_list = vec!["a6a7", "c7b6", "d6c8", "b6b5", "c8d6", "b5b4", "a7b7", "b4a5", "b7b8", "a5a6", "d5c5",
+                    "a6a7", "b8b6", "a7a8", "c5c4", "a8a7", "d6c8", "a7a8", "c8d6", "a8a7", "d6c8", "a7a8", "c8d6"];
+
+        let mut b = Board::from_fen("8/2k5/R2N4/3K4/8/5r2/1PP5/8 w - - 1 64".to_string());
         let mut p = IterDeepNegamaxPlayer::new(None, eval_board);
-        p.set_player_time(28000);
-        let mv = p.get_move(&b).0.unwrap();
-        println!("{}", mv.to_uci(&b));
+        p.set_player_time(12000);
+
+        for i in 0..mv_list.len() {
+            let actual_mv = mv_list[i];
+            if i % 2 == 1 {
+                b = b.apply_move(&Move::from_uci(actual_mv.to_string(), &b));
+                continue;
+            }
+            let mv = p.get_move(&b).0.unwrap();
+            if i == mv_list.len() - 1 {
+                assert_ne!(mv.to_uci(&b), mv_list[i]);
+            }
+            p.update_game_history(b.get_zobrist());
+            b = b.apply_move(&Move::from_uci(actual_mv.to_string(), &b));
+            let mut t_tab = p.trans_table.write().unwrap();
+            t_tab.record_seen_position(b.get_zobrist());
+        }
     }
 }

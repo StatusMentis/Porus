@@ -170,4 +170,12 @@ impl GuiPlayer for LocalUciPlayer {
     fn reset(&mut self) {
         self.send_newgame();
     }
+
+    fn update_game_history(&mut self, _zobrist: u64) {
+        
+    }
+
+    fn reset_game_history(&mut self) {
+        
+    }
 }

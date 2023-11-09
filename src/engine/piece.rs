@@ -84,20 +84,17 @@ impl Piece {
 
     pub fn get_piece_val(&self) -> f32 {
         match self.get_piece_type() {
-            PieceType::King => {
-                return 0.0;
-            },
             PieceType::Queen => {
                 return 9.0;
             },
             PieceType::Bishop => {
-                return 3.0;
+                return 3.3;
             },
             PieceType::Rook => {
                 return 5.0;
             },
             PieceType::Knight => {
-                return 3.0;
+                return 3.2;
             },
             PieceType::Pawn => {
                 return 1.0;

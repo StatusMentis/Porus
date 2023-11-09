@@ -99,4 +99,12 @@ impl GuiPlayer for HumanGuiPlayer {
         self.moves_list.clear();
         self.queued_move = None;
     }
+
+    fn update_game_history(&mut self, _zobrist: u64) {
+        
+    }
+
+    fn reset_game_history(&mut self) {
+        
+    }
 }

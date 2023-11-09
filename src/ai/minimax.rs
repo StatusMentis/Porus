@@ -137,4 +137,12 @@ impl GuiPlayer for MiniMaxGuiPlayer {
     fn reset(&mut self) {
         
     }
+
+    fn update_game_history(&mut self, _zobrist: u64) {
+        
+    }
+
+    fn reset_game_history(&mut self) {
+
+    }
 }
