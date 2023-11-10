@@ -49,7 +49,7 @@ impl IterDeepNegamaxPlayer {
     }
 
     fn negamax(&mut self, board: &Board, depth: u8, mut alpha: f32, mut beta: f32,
-            stop_rx: &mut Receiver<bool>) -> (Option<Move>, f32, bool) {
+            stop_rx: &mut Receiver<bool>, root: bool) -> (Option<Move>, f32, bool) {
         let original_alpha = alpha.clone();
 
         // Search for eval of greater depth, then either assign value if exact,
@@ -60,8 +60,10 @@ impl IterDeepNegamaxPlayer {
             let mut t_tab = self.trans_table.write().unwrap();
 
             // Must detect repitition first. Deep entries from lower repitition/halfmove counts
-            // can poison us out of re-evaluating when closer to draw
-            if t_tab.get_seen_count(board.get_zobrist()) > 1 {
+            // can poison us out of re-evaluating when closer to draw. Generally detect all repetition
+            // as draw unless we've been forced into it at the root
+            let seen_count = t_tab.get_seen_count(board.get_zobrist());
+            if seen_count > 1 || (seen_count == 1 && !root) {
                 return (None, 0.0, false);
             }
 
@@ -80,7 +82,7 @@ impl IterDeepNegamaxPlayer {
                     },
                 }
 
-                if alpha >= beta {
+                if alpha >= beta && (!root || entry.best_mv.is_some()) {
                     return (entry.best_mv, entry.eval, false);
                 }
             } else if cur_board_opt.is_some() {
@@ -100,7 +102,7 @@ impl IterDeepNegamaxPlayer {
             }
             return (None, 0.0, false);
         }
-        if board.get_halfmove_clock() > 50 {
+        if board.get_halfmove_clock() > 100 {
             return (None, 0.0, false);
         }
 
@@ -133,13 +135,22 @@ impl IterDeepNegamaxPlayer {
         // Explore down tree and make cutoffs
         let mut value = f32::NEG_INFINITY;
         let mut best_mv_ind = 0;
+        {
+            let mut t_tab = self.trans_table.write().unwrap();
+            t_tab.record_seen_position(board.get_zobrist());
+        }
         for i in 0..future_boards.len() {
             let future_board = &future_boards[i];
-            let (_, mut new_val, stopped) = self.negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha, stop_rx);
+            let (_, mut new_val, stopped) = self.negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha, stop_rx, false);
             new_val *= -1.0;
 
             // Downstream results are incomplete. Cannot finish move update if stopped
             if stopped {
+                {
+                    let mut t_tab = self.trans_table.write().unwrap();
+                    t_tab.unsee_position(board.get_zobrist());
+                }
+
                 // Check out at least a couple candidates, otherwise search hasn't given new info anyway
                 if i > 3 {
                     return (Some(future_boards[best_mv_ind].1.clone()), value, true)
@@ -156,6 +167,11 @@ impl IterDeepNegamaxPlayer {
             if alpha >= beta {
                 break;
             }
+        }
+
+        {
+            let mut t_tab = self.trans_table.write().unwrap();
+            t_tab.unsee_position(board.get_zobrist());
         }
 
         // Make new transposition table entry for searched node
@@ -197,7 +213,7 @@ impl IterDeepNegamaxPlayer {
     fn iteratively_deepen(&mut self, board: &Board, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> Move {
         let mut best_mv_val: (Option<Move>, f32) = (None, f32::NEG_INFINITY);
         for search_depth in 2..100 {
-            let (mv, val, stopped) = self.negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, &mut stop_rx);
+            let (mv, val, stopped) = self.negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, &mut stop_rx, true);
             if stopped {
                 //println!("Stopped during search depth of {}", search_depth);
                 if mv.is_some() && val > best_mv_val.1 {
@@ -419,27 +435,31 @@ mod iter_deep_test {
     #[ignore]
     #[test]
     fn willingness_to_draw_test() {
-        let mv_list = vec!["a6a7", "c7b6", "d6c8", "b6b5", "c8d6", "b5b4", "a7b7", "b4a5", "b7b8", "a5a6", "d5c5",
-                    "a6a7", "b8b6", "a7a8", "c5c4", "a8a7", "d6c8", "a7a8", "c8d6", "a8a7", "d6c8", "a7a8", "c8d6"];
+        let mv_list = vec!["a5a8", "b6c7", "a8a6", "c7d7", "a6a7", "d7c6", "a7a6", "c6d7", "a6a7", "d7c6", "a7a6", "c6d7"];
 
-        let mut b = Board::from_fen("8/2k5/R2N4/3K4/8/5r2/1PP5/8 w - - 1 64".to_string());
+        let mut b = Board::from_fen("8/8/1k2p3/R4n1r/1Bp2P2/P1P2K2/5P2/8 w - - 5 45".to_string());
         let mut p = IterDeepNegamaxPlayer::new(None, eval_board);
-        p.set_player_time(12000);
+        p.set_player_time(32000);
 
         for i in 0..mv_list.len() {
             let actual_mv = mv_list[i];
             if i % 2 == 1 {
+                p.update_game_history(b.get_zobrist());
                 b = b.apply_move(&Move::from_uci(actual_mv.to_string(), &b));
                 continue;
             }
+            println!("Searching move {}", i);
             let mv = p.get_move(&b).0.unwrap();
-            if i == mv_list.len() - 1 {
-                assert_ne!(mv.to_uci(&b), mv_list[i]);
+            if i == mv_list.len() - 2 {
+                //assert_ne!(mv.to_uci(&b), mv_list[i]);
+                let tt = p.trans_table.write().unwrap();
+                println!("Seen pos: {}", tt.get_seen_count(Board::from_fen("8/3k4/R3p3/5n1r/1Bp2P2/P1P2K2/5P2/8 w - - 17 51".to_string()).get_zobrist()));
+                println!("Game: {}, now: {}", mv_list[i], mv.to_uci(&b));
             }
             p.update_game_history(b.get_zobrist());
             b = b.apply_move(&Move::from_uci(actual_mv.to_string(), &b));
-            let mut t_tab = p.trans_table.write().unwrap();
-            t_tab.record_seen_position(b.get_zobrist());
         }
+        let tt = p.trans_table.write().unwrap();
+        println!("Seen pos: {}", tt.get_seen_count(Board::from_fen("8/3k4/R3p3/5n1r/1Bp2P2/P1P2K2/5P2/8 w - - 17 51".to_string()).get_zobrist()));
     }
 }

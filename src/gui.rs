@@ -79,7 +79,7 @@ impl GuiBuilder {
             piece_textures,
             board : Board::starting_pos(),
             repetition_table: TranspositionTable::new(0),
-            black_player : Box::new(LocalUciPlayer::new("/usr/local/bin/IterDeepClient/uci")),
+            black_player : Box::new(LocalUciPlayer::new("stockfish")),
             white_player : Box::new(IterDeepNegamaxPlayer::new(None, eval_board)),
             highlight_info: [false; 64],
             game_done : false,

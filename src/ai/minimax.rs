@@ -44,7 +44,7 @@ impl MiniMaxGuiPlayer {
             }
             return 0.0;
         }
-        if board.get_halfmove_clock() > 50 {
+        if board.get_halfmove_clock() > 100 {
             return 0.0;
         }
 

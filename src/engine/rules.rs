@@ -5,7 +5,7 @@ pub struct Rules;
 impl Rules {
     #[allow(dead_code)]
     pub fn get_has_won(board: &Board) -> i8 {
-        if board.get_halfmove_clock() > 50 {
+        if board.get_halfmove_clock() > 100 {
             return -2;
         }
         let mvs = Rules::get_all_moves(board);

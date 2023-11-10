@@ -205,6 +205,15 @@ impl TranspositionTable {
         }
     }
 
+    pub fn unsee_position(&mut self, zobrist_key: u64) {
+        let opt_cnt = self.repitition_table.get(&zobrist_key);
+        if opt_cnt.is_none() {
+            panic!("Tried to unsee unseen position");
+        } else {
+            self.repitition_table.insert(zobrist_key, opt_cnt.unwrap() - 1);
+        }
+    }
+
     pub fn get_seen_count(&self, zobrist_key: u64) -> u8 {
         let opt_cnt = self.repitition_table.get(&zobrist_key);
         if opt_cnt.is_none() {
