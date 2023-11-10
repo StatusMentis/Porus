@@ -1,6 +1,6 @@
 use std::{thread::{JoinHandle, self}, sync::{Arc, RwLock, mpsc::{Sender, Receiver, self}}, time::Instant};
 
-use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, piece::PieceColor, rules::Rules};
+use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, rules::Rules, piece::{PieceType, Piece}};
 
 use super::guiplayer::GuiPlayer;
 
@@ -93,7 +93,8 @@ impl IterDeepNegamaxPlayer {
 
         // If depth is reached or game is over, return board value directly
         if depth == 0 {
-            return (None, (self.eval_fn)(board), stop_rx.try_recv().is_ok());
+            return (None, self.quiesce(board, alpha, beta, u8::MAX), stop_rx.try_recv().is_ok());
+            //return (None, (self.eval_fn)(board), stop_rx.try_recv().is_ok());
         }
         let moves = Rules::get_all_moves(board);
         if moves.is_empty() {
@@ -125,7 +126,7 @@ impl IterDeepNegamaxPlayer {
                     eval = trans_entry.unwrap().eval;
                 }
             } else {
-                eval = -1.0 * Self::evaluate_move(&board, mv) as f32;
+                eval = -1.0 * Self::evaluate_move(&board, mv);
             }
             future_boards.push((fut_board, mv, eval));
         }
@@ -190,23 +191,61 @@ impl IterDeepNegamaxPlayer {
         (Some(best_mv.clone()), value, false)
     }
 
-    #[allow(dead_code)]
-    fn evaluate_board(board: &Board) -> f32 {
-        let white_eval = (board.get_white_material() - board.get_black_material()) / 103.0;
-        if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
+    fn quiesce(&self, board: &Board, mut alpha: f32, beta: f32, depth: u8) -> f32 {
+        let stand_pat = (self.eval_fn)(board);
+        if stand_pat >= beta {
+            return beta;
+        }
+        alpha = alpha.max(stand_pat);
+
+        // TODO: Special move gen for capture/promotion moves
+        let mvs = Rules::get_all_moves(board);
+        let mut sorted_captures: Vec<(Move, f32)> = vec![];
+        for mv in mvs {
+            let is_promoting = mv.promote_to != PieceType::None;
+            if !mv.is_passante && board.get_piece_at_index(mv.to_loc_index).is_none() && !is_promoting {
+                continue;
+            }
+
+            let move_eval = Self::evaluate_move(board, &mv);
+            if move_eval < -0.6 {
+                continue;
+            }
+
+            let delta = stand_pat + 2.1 / 103.0 + 
+                if is_promoting {(Piece::get_piece_type_val(mv.promote_to) + 9.0) / 103.0} else {Piece::get_piece_type_val(mv.promote_to) / 103.0};
+            if delta < alpha {
+                continue;
+            }
+
+            sorted_captures.push((mv, move_eval));
+        }
+        sorted_captures.sort_unstable_by(|mv1, mv2| mv1.1.partial_cmp(&mv2.1).unwrap().reverse());
+
+        for cap in sorted_captures {
+            let b_next = board.apply_move(&cap.0);
+            let val = -1.0 * self.quiesce(&b_next, -1.0 * beta, -1.0 * alpha, depth - 1);
+
+            if val >= beta {
+                return beta
+            }
+            alpha = alpha.max(val);
+        }
+        alpha
     }
 
-    fn evaluate_move(board: &Board, mv: &Move) -> i8 {
-        let mut value = 0;
+    fn evaluate_move(board: &Board, mv: &Move) -> f32 {
         let taking_piece = board.get_piece_at_index(mv.to_loc_index);
         let moving_piece = board.get_piece_at_index(board.get_piece_loc_by_index(mv.moving_piece_index));
         if !taking_piece.is_none() {
-            value += (10.0 * (taking_piece.get_piece_val() - (0.5 * moving_piece.get_piece_val()))).floor() as i8;
+            return (taking_piece.get_piece_val() - (0.5 * moving_piece.get_piece_val())).floor();
+        } else if mv.is_passante {
+            return 0.5;
+        } else if mv.promote_to != PieceType::None {
+            return 0.7 * Piece::get_piece_type_val(mv.promote_to);
         }
-        if mv.is_passante {
-            value += 5;
-        }
-        value
+        // TODO: Should possibly be lower? Queen -> Pawn is -3.5 for instance
+        0.0
     }
 
 

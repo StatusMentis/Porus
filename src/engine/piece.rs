@@ -83,7 +83,11 @@ impl Piece {
     }
 
     pub fn get_piece_val(&self) -> f32 {
-        match self.get_piece_type() {
+        Self::get_piece_type_val(self.get_piece_type())
+    }
+
+    pub fn get_piece_type_val(piece_type: PieceType) -> f32 {
+        match piece_type {
             PieceType::Queen => {
                 return 9.0;
             },
