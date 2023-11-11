@@ -203,7 +203,8 @@ impl IterDeepNegamaxPlayer {
         let mut captures: Vec<(Move, f32)> = vec![];
         for mv in mvs {
             let is_promoting = mv.promote_to != PieceType::None;
-            if board.get_piece_at_index(mv.to_loc_index).is_none() && !is_promoting {
+            let taking_piece = board.get_piece_at_index(mv.to_loc_index);
+            if taking_piece.is_none() && !is_promoting {
                 continue;
             }
 
@@ -213,7 +214,8 @@ impl IterDeepNegamaxPlayer {
             }
 
             let delta = stand_pat + 2.1 / 103.0 + 
-                if is_promoting {(Piece::get_piece_type_val(mv.promote_to) + 9.0) / 103.0} else {Piece::get_piece_type_val(mv.promote_to) / 103.0};
+                if is_promoting {(Piece::get_piece_type_val(mv.promote_to) + 9.0) / 103.0} else
+                {Piece::get_piece_type_val(taking_piece.get_piece_type()) / 103.0};
             if delta < alpha {
                 continue;
             }
