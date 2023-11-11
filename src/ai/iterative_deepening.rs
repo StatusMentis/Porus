@@ -113,7 +113,7 @@ impl IterDeepNegamaxPlayer {
         for mv in &moves {
             let fut_board = board.apply_move(mv);
             let eval;
-            if prev_best_mv.is_some() && prev_best_mv.as_ref().unwrap().to_uci(board).eq(&mv.to_uci(board)) {
+            if prev_best_mv.is_some() && prev_best_mv.as_ref().unwrap().eq(mv) {
                 // Always take previous best move as first. Sometimes not recognized as best if results in checkmate or stalemate.
                 // Anything that doesn't write new entry
                 eval = f32::NEG_INFINITY;

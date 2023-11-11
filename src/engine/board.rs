@@ -1,5 +1,4 @@
 
-use std::collections::HashSet;
 
 use crate::engine::{bitboard::BitBoard, piece::{Piece, PieceColor, PieceType}, rules::Rules, chess_move::Move};
 
@@ -203,7 +202,7 @@ impl Board {
     pub fn apply_move(&self, mv: &Move) -> Self {
         let mut next_board = self.clone();
         let mut moved_attack_blocker_board: BitBoard = BitBoard::new(0);
-        let mut bitboards_to_update: HashSet<u8> = HashSet::new();
+        let mut bitboards_to_update = [false; 32];
         let zobrist_hasher = ZobristHasher::get_hasher();
 
         // Handle deletion of taken piece
@@ -244,7 +243,7 @@ impl Board {
         next_board.board[from_loc as usize] = Piece::get_none();
         next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, from_loc, moved_piece);
         next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, mv.to_loc_index, moved_piece);
-        bitboards_to_update.insert(mv.moving_piece_index);
+        bitboards_to_update[mv.moving_piece_index as usize] = true;
         moved_attack_blocker_board = moved_attack_blocker_board | BitBoard::new(0b1 << from_loc);
         if taking_piece_index == 33 || mv.is_passante {
             moved_attack_blocker_board = moved_attack_blocker_board | BitBoard::new(0b1 << mv.to_loc_index);
@@ -281,7 +280,7 @@ impl Board {
             next_board.piece_loc[castle_ind as usize] = castle_to_loc;
 
             // Only horizontal rays are changed. Taken care of by primary move blocker update. No need to add castle blocker update
-            bitboards_to_update.insert(castle_ind);
+            bitboards_to_update[castle_ind as usize] = true;
         } else if mv.is_right_castle {
             let castle_from_loc = mv.to_loc_index + 1;
             let castle_to_loc = mv.to_loc_index - 1;
@@ -294,17 +293,20 @@ impl Board {
             next_board.board[castle_from_loc as usize] = Piece::get_none();
             next_board.piece_loc[castle_ind as usize] = castle_to_loc;
 
-            bitboards_to_update.insert(castle_ind);
+            bitboards_to_update[castle_ind as usize] = true;
         }
 
         // Collect attack bitboards that need updating
         for i in 0..32 {
             if (next_board.attacking_bitboards[i] & moved_attack_blocker_board).board != 0 {
-                bitboards_to_update.insert(i as u8);
+                bitboards_to_update[i as usize] = true;
             }
         }
         // Update attack bitboards
-        for i in bitboards_to_update {
+        for i in 0..32 {
+            if !bitboards_to_update[i] {
+                continue;
+            }
             let p_loc = next_board.piece_loc[i as usize];
             let p = next_board.board[p_loc as usize];
             next_board.attacking_bitboards[i as usize] = Rules::generate_attack_bitboard(&next_board, p, p_loc);

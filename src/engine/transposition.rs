@@ -1,4 +1,4 @@
-use std::{sync::{RwLock, Once}, mem::MaybeUninit, collections::HashMap};
+use std::{sync::Once, mem::MaybeUninit, collections::HashMap};
 
 use nannou::rand::{self, RngCore};
 use rand_chacha::ChaCha20Rng;
@@ -12,15 +12,15 @@ use super::{piece::{Piece, PieceColor, PieceType}, board::Board, chess_move::Mov
  * seeded PRNG.
  */
 pub struct ZobristHasher {
-    king_pos_keys: RwLock<[u64; 128]>,
-    queen_pos_keys: RwLock<[u64; 128]>,
-    bishop_pos_keys: RwLock<[u64; 128]>,
-    rook_pos_keys: RwLock<[u64; 128]>,
-    knight_pos_keys: RwLock<[u64; 128]>,
-    pawn_pos_keys: RwLock<[u64; 128]>,
-    castle_right_keys: RwLock<[u64; 16]>,
-    passantable_keys: RwLock<[u64; 8]>,
-    black_turn_key: RwLock<u64>,
+    king_pos_keys: [u64; 128],
+    queen_pos_keys: [u64; 128],
+    bishop_pos_keys: [u64; 128],
+    rook_pos_keys: [u64; 128],
+    knight_pos_keys: [u64; 128],
+    pawn_pos_keys: [u64; 128],
+    castle_right_keys: [u64; 16],
+    passantable_keys: [u64; 8],
+    black_turn_key: u64,
 }
 
 impl ZobristHasher {
@@ -55,15 +55,15 @@ impl ZobristHasher {
                     castle_right_keys[i] = rng.next_u64();
                 }
                 let singleton = ZobristHasher {
-                    king_pos_keys: RwLock::new(king_pos_keys),
-                    queen_pos_keys: RwLock::new(queen_pos_keys),
-                    bishop_pos_keys: RwLock::new(bishop_pos_keys),
-                    rook_pos_keys: RwLock::new(rook_pos_keys),
-                    knight_pos_keys: RwLock::new(knight_pos_keys),
-                    pawn_pos_keys: RwLock::new(pawn_pos_keys),
-                    passantable_keys: RwLock::new(passantable_keys),
-                    castle_right_keys: RwLock::new(castle_right_keys),
-                    black_turn_key: RwLock::new(rng.next_u64()),
+                    king_pos_keys: king_pos_keys,
+                    queen_pos_keys: queen_pos_keys,
+                    bishop_pos_keys: bishop_pos_keys,
+                    rook_pos_keys: rook_pos_keys,
+                    knight_pos_keys: knight_pos_keys,
+                    pawn_pos_keys: pawn_pos_keys,
+                    passantable_keys: passantable_keys,
+                    castle_right_keys: castle_right_keys,
+                    black_turn_key: rng.next_u64(),
                 };
                 SINGLETON.write(singleton);
             });
@@ -90,22 +90,22 @@ impl ZobristHasher {
         let piece_color_offset = if piece.get_color() == PieceColor::White {0} else {64};
         match piece.get_piece_type() {
             PieceType::King => {
-                return hasher.king_pos_keys.read().unwrap()[(loc + piece_color_offset) as usize];
+                return hasher.king_pos_keys[(loc + piece_color_offset) as usize];
             },
             PieceType::Queen => {
-                return hasher.queen_pos_keys.read().unwrap()[(loc + piece_color_offset) as usize];
+                return hasher.queen_pos_keys[(loc + piece_color_offset) as usize];
             },
             PieceType::Bishop => {
-                return hasher.bishop_pos_keys.read().unwrap()[(loc + piece_color_offset) as usize];
+                return hasher.bishop_pos_keys[(loc + piece_color_offset) as usize];
             },
             PieceType::Rook => {
-                return hasher.rook_pos_keys.read().unwrap()[(loc + piece_color_offset) as usize];
+                return hasher.rook_pos_keys[(loc + piece_color_offset) as usize];
             },
             PieceType::Knight => {
-                return hasher.knight_pos_keys.read().unwrap()[(loc + piece_color_offset) as usize];
+                return hasher.knight_pos_keys[(loc + piece_color_offset) as usize];
             },
             PieceType::Pawn => {
-                return hasher.pawn_pos_keys.read().unwrap()[(loc + piece_color_offset) as usize];
+                return hasher.pawn_pos_keys[(loc + piece_color_offset) as usize];
             },
             PieceType::None => {
                 return 0;
@@ -117,15 +117,15 @@ impl ZobristHasher {
         if passantable == 64 {
             return 0;
         }
-        hasher.passantable_keys.read().unwrap()[(passantable % 8) as usize]
+        hasher.passantable_keys[(passantable % 8) as usize]
     }
 
     pub fn get_castle_rights_key(hasher: &Self, castle_rights: u8) -> u64 {
-        hasher.castle_right_keys.read().unwrap()[castle_rights as usize]
+        hasher.castle_right_keys[castle_rights as usize]
     }
 
     pub fn get_black_turn_key(hasher: &Self) -> u64 {
-        hasher.black_turn_key.read().unwrap().clone()
+        hasher.black_turn_key.clone()
     }
 }
 

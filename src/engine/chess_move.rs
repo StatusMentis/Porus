@@ -100,3 +100,14 @@ impl Move {
         }
     }
 }
+
+impl PartialEq for Move {
+    fn eq(&self, other: &Self) -> bool {
+        self.moving_piece_index == other.moving_piece_index &&
+        self.promote_to == other.promote_to &&
+        self.to_loc_index == other.to_loc_index &&
+        self.is_passante == other.is_passante &&
+        self.is_left_castle == other.is_left_castle &&
+        self.is_right_castle == other.is_right_castle
+    }
+}
