@@ -130,10 +130,10 @@ impl IterDeepNegamaxPlayer {
             }
             future_boards.push((fut_board, mv, eval));
         }
-        future_boards.sort_unstable_by(|b1, b2| b1.2.partial_cmp(&b2.2).unwrap());
+        future_boards.sort_by(|b1, b2| b1.2.partial_cmp(&b2.2).unwrap());
 
 
-        // Explore down tree and make cutoffs
+        // Explore down tree and make cutoffs. First add root pos to repetition table
         let mut value = f32::NEG_INFINITY;
         let mut best_mv_ind = 0;
         {
@@ -200,15 +200,15 @@ impl IterDeepNegamaxPlayer {
 
         // TODO: Special move gen for capture/promotion moves
         let mvs = Rules::get_all_moves(board);
-        let mut sorted_captures: Vec<(Move, f32)> = vec![];
+        let mut captures: Vec<(Move, f32)> = vec![];
         for mv in mvs {
             let is_promoting = mv.promote_to != PieceType::None;
-            if !mv.is_passante && board.get_piece_at_index(mv.to_loc_index).is_none() && !is_promoting {
+            if board.get_piece_at_index(mv.to_loc_index).is_none() && !is_promoting {
                 continue;
             }
 
             let move_eval = Self::evaluate_move(board, &mv);
-            if move_eval < -0.6 {
+            if move_eval < -0.4 {
                 continue;
             }
 
@@ -218,11 +218,11 @@ impl IterDeepNegamaxPlayer {
                 continue;
             }
 
-            sorted_captures.push((mv, move_eval));
+            captures.push((mv, move_eval));
         }
-        sorted_captures.sort_unstable_by(|mv1, mv2| mv1.1.partial_cmp(&mv2.1).unwrap().reverse());
+        captures.sort_by(|mv1, mv2| mv1.1.partial_cmp(&mv2.1).unwrap().reverse());
 
-        for cap in sorted_captures {
+        for cap in captures {
             let b_next = board.apply_move(&cap.0);
             let val = -1.0 * self.quiesce(&b_next, -1.0 * beta, -1.0 * alpha, depth - 1);
 
@@ -239,19 +239,16 @@ impl IterDeepNegamaxPlayer {
         let moving_piece = board.get_piece_at_index(board.get_piece_loc_by_index(mv.moving_piece_index));
         if !taking_piece.is_none() {
             return (taking_piece.get_piece_val() - (0.5 * moving_piece.get_piece_val())).floor();
-        } else if mv.is_passante {
-            return 0.5;
         } else if mv.promote_to != PieceType::None {
             return 0.7 * Piece::get_piece_type_val(mv.promote_to);
         }
-        // TODO: Should possibly be lower? Queen -> Pawn is -3.5 for instance
-        0.0
+        -1.0
     }
 
 
     fn iteratively_deepen(&mut self, board: &Board, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> Move {
         let mut best_mv_val: (Option<Move>, f32) = (None, f32::NEG_INFINITY);
-        for search_depth in 2..100 {
+        for search_depth in 1..100 {
             let (mv, val, stopped) = self.negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, &mut stop_rx, true);
             if stopped {
                 //println!("Stopped during search depth of {}", search_depth);
@@ -469,6 +466,15 @@ mod iter_deep_test {
         //p.set_player_time(14127);
         let mv = p.get_move(&b).0.unwrap();
         assert_eq!(mv.to_uci(&b), "a8d5");
+    }
+
+    #[test]
+    fn quiescence_test() {
+        let b = Board::from_fen("4r1k1/4nppp/2b5/1r2N3/5P2/3Q4/6PP/5RK1 w - - 0 1".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(1), eval_board);
+
+        let mv = p.get_move(&b).0.unwrap();
+        assert_eq!(mv.to_uci(&b), "e5c6");
     }
 
     #[ignore]

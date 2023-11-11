@@ -51,29 +51,26 @@ pub fn eval_board(board: &Board) -> f32 {
     let white_mat_eval = (board.get_white_material() - board.get_black_material()) / 103.0;
 
     // Control and development eval
-    let white_control = board.get_player_attack_map(PieceColor::White).count_ones() as f32 / 64.0;
-    let black_control = -1.0 * board.get_player_attack_map(PieceColor::Black).count_ones() as f32 / 64.0;
+    let white_control = (board.get_player_attack_map(PieceColor::White).count_ones() as f32 -
+                        board.get_player_attack_map(PieceColor::Black).count_ones() as f32) / 64.0;
 
     // King position eval
     let white_king_loc = board.get_piece_loc_by_index(0);
     let black_king_loc = board.get_piece_loc_by_index(16);
 
-    let white_king_eval;
-    let black_king_eval;
-    
-    let endgame = board.get_white_material() < 19.0 && board.get_black_material() < 19.0;
-    if endgame {
-        white_king_eval = WHITE_KING_LATE[white_king_loc as usize] as f32 / 50.0;
-        black_king_eval = -1.0 * BLACK_KING_LATE[black_king_loc as usize] as f32 / 50.0;
-    } else {
-        white_king_eval = WHITE_KING_EARLY[white_king_loc as usize] as f32 / 50.0;
-        black_king_eval = -1.0 * BLACK_KING_EARLY[black_king_loc as usize] as f32 / 50.0;
-    }
+    let early_king_eval = (WHITE_KING_EARLY[white_king_loc as usize] -
+                        BLACK_KING_EARLY[black_king_loc as usize]) as f32 / 100.0;
+    let late_king_eval = (WHITE_KING_LATE[white_king_loc as usize] -
+                        BLACK_KING_LATE[black_king_loc as usize]) as f32 / 100.0;
+
+    let white_king_eval = (late_king_eval * board.get_fruit_phase().max(0.0) +
+                    early_king_eval * (24.0 - board.get_fruit_phase().max(0.0))) / 24.0;
+    //println!("Phase: {}, King eval: {}", board.get_fruit_phase(), white_king_eval);
 
     // Assemble linear combination for player
-    let white_eval =    0.93  * white_mat_eval +
-                        0.015 * black_king_eval +   0.015 * white_king_eval +
-                        0.02  * black_control +     0.02  * white_control;
+    let white_eval =    0.95 * white_mat_eval +
+                        0.03 * white_king_eval +
+                        0.02 * white_control;
 
     if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
 }
@@ -89,5 +86,11 @@ mod eval_test {
 
         let b_reset_halfmove = Board::from_fen("rnb3k1/1ppp2p1/1q2p2p/3n4/6P1/P1r3NQ/2P4P/RNK4R w - - 0 41".to_string());
         println!("{}", eval_board(&b_reset_halfmove));
+    }
+
+    #[test]
+    fn tapered_eval_test() {
+        let b = Board::from_fen("rrqknnbb/8/8/3K4/8/8/8/RRBBNN1Q w - -".to_string());
+        println!("{}", eval_board(&b));
     }
 }

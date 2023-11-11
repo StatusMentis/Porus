@@ -153,7 +153,7 @@ impl TranspositionTable {
         TranspositionTable {
             hash_size: size_in_bytes / entry_size as u64,
             table: HashMap::new(),
-            repitition_table: HashMap::new(),
+            repitition_table: HashMap::with_capacity(size_in_bytes as usize / (4 * entry_size as usize)),
             hits: 0, requests: 0,
             replacements: 0, inserts: 0, in_fail: 0
         }

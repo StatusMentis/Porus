@@ -109,6 +109,10 @@ impl Piece {
         }
     }
 
+    pub fn get_piece_phase_val(piece_type: PieceType) -> f32 {
+        (Self::get_piece_type_val(piece_type) / 2.0).floor()
+    }
+
     #[allow(dead_code)]
     pub fn get_string(&self) -> String {
         let mut s: String = if self.get_color() == PieceColor::White {"White ".to_string()} else {"Black ".to_string()};
