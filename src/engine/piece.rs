@@ -83,21 +83,22 @@ impl Piece {
     }
 
     pub fn get_piece_val(&self) -> f32 {
-        match self.get_piece_type() {
-            PieceType::King => {
-                return 0.0;
-            },
+        Self::get_piece_type_val(self.get_piece_type())
+    }
+
+    pub fn get_piece_type_val(piece_type: PieceType) -> f32 {
+        match piece_type {
             PieceType::Queen => {
                 return 9.0;
             },
             PieceType::Bishop => {
-                return 3.0;
+                return 3.3;
             },
             PieceType::Rook => {
                 return 5.0;
             },
             PieceType::Knight => {
-                return 3.0;
+                return 3.2;
             },
             PieceType::Pawn => {
                 return 1.0;
@@ -106,6 +107,10 @@ impl Piece {
                 return 0.0;
             }
         }
+    }
+
+    pub fn get_piece_phase_val(piece_type: PieceType) -> f32 {
+        (Self::get_piece_type_val(piece_type) / 2.0).floor()
     }
 
     #[allow(dead_code)]

@@ -20,11 +20,12 @@ impl LocalUciPlayer {
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let _ = child_player.stdin.as_mut().unwrap().write_all(("uci\n").as_bytes());
         sleep(Duration::from_millis(50));
+        let _ = child_player.stdin.as_mut().unwrap().write_all(("setoption name Skill Level value 2\n").as_bytes());
         LocalUciPlayer {
             child_player_process: Some(child_player),
             moves_from_start: vec![],
             move_response_listener: None,
-            player_time: 12500,
+            player_time: 125000,
         }
     }
 
@@ -168,5 +169,13 @@ impl GuiPlayer for LocalUciPlayer {
 
     fn reset(&mut self) {
         self.send_newgame();
+    }
+
+    fn update_game_history(&mut self, _zobrist: u64) {
+        
+    }
+
+    fn reset_game_history(&mut self) {
+        
     }
 }

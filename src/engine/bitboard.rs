@@ -10,8 +10,12 @@ pub struct BitBoard {
 impl BitBoard {
     pub fn new (state: u64) -> Self {
         BitBoard {
-            board : state
+            board : state,
         }
+    }
+
+    pub fn count_ones(&self) -> u32 {
+        self.board.count_ones()
     }
 
     pub fn shift_up(&self, y: u8) -> Self {

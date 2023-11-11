@@ -3,7 +3,7 @@ use std::{sync::mpsc, collections::VecDeque, thread, io::stdin};
 mod ai;
 mod engine;
 
-use ai::iterative_deepening::IterDeepNegamaxPlayer;
+use ai::{iterative_deepening::IterDeepNegamaxPlayer, eval::eval_board};
 use engine::piece::PieceColor;
 
 #[allow(unused_imports)]
@@ -14,7 +14,7 @@ use crate::engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move};
 fn main() {
     let (command_tx, command_rx): (mpsc::Sender<String>, mpsc::Receiver<String>) = mpsc::channel();
     let repl_thread = UCIReplThread::new(
-        Box::new(IterDeepNegamaxPlayer::new(None)),
+        Box::new(IterDeepNegamaxPlayer::new(None, eval_board)),
         command_rx,
     );
     let _ = thread::spawn(|| poll_std_in(command_tx));
@@ -95,7 +95,11 @@ impl UCIReplThread {
                         self.board = Board::starting_pos();
                         moves_list_start = 3;
                     }
+                    // Needs to happen regardless of position input style
+                    self.player.reset_game_history();
+                    
                     for i in moves_list_start..sep_command.len() {
+                        self.player.update_game_history(self.board.get_zobrist());
                         let mv = Move::from_uci(sep_command[i].to_string(), &self.board);
                         self.board = self.board.apply_move(&mv);
                     }

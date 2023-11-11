@@ -135,6 +135,7 @@ pub struct TranspositionTable {
     hash_size: u64,
 
     table: HashMap<u32, TranspositionEntry>,
+    repitition_table: HashMap<u64, u8>,
 
     hits: u64,
     requests: u64,
@@ -152,28 +153,30 @@ impl TranspositionTable {
         TranspositionTable {
             hash_size: size_in_bytes / entry_size as u64,
             table: HashMap::new(),
+            repitition_table: HashMap::with_capacity(size_in_bytes as usize / (4 * entry_size as usize)),
             hits: 0, requests: 0,
             replacements: 0, inserts: 0, in_fail: 0
         }
     }
 
-    pub fn insert(&mut self, entry: TranspositionEntry) {
+    pub fn insert(&mut self, entry: TranspositionEntry) -> bool {
         self.inserts += 1;
 
         let hash_code: u32 = (entry.full_zobrist_key % self.hash_size) as u32;
         let existing_entry_opt = self.table.get(&hash_code);
         if existing_entry_opt.is_none() {
             self.table.insert(hash_code, entry);
-            return;
+            return true;
         }
 
         if entry.depth > existing_entry_opt.unwrap().depth ||
                 existing_entry_opt.unwrap().fullmove_clock + 2 < entry.fullmove_clock {
             self.table.insert(hash_code, entry);
             self.replacements += 1;
-            return;
+            return true;
         }
         self.in_fail += 1;
+        return false;
     }
 
     pub fn get(&mut self, zobrist_key: u64) -> Option<TranspositionEntry> {
@@ -191,6 +194,33 @@ impl TranspositionTable {
             return Some(existing_entry_opt.unwrap().clone());
         }
         None
+    }
+
+    pub fn record_seen_position(&mut self, zobrist_key: u64) {
+        let opt_cnt = self.repitition_table.get(&zobrist_key);
+        if opt_cnt.is_none() {
+            self.repitition_table.insert(zobrist_key, 1);
+        } else {
+            self.repitition_table.insert(zobrist_key, opt_cnt.unwrap() + 1);
+        }
+    }
+
+    pub fn unsee_position(&mut self, zobrist_key: u64) {
+        let opt_cnt = self.repitition_table.get(&zobrist_key);
+        if opt_cnt.is_none() {
+            panic!("Tried to unsee unseen position");
+        } else {
+            self.repitition_table.insert(zobrist_key, opt_cnt.unwrap() - 1);
+        }
+    }
+
+    pub fn get_seen_count(&self, zobrist_key: u64) -> u8 {
+        let opt_cnt = self.repitition_table.get(&zobrist_key);
+        if opt_cnt.is_none() {
+            return 0;
+        } else {
+            return opt_cnt.unwrap().clone();
+        }
     }
 
     pub fn get_size(&self) -> u32 {
@@ -220,6 +250,11 @@ impl TranspositionTable {
 
     pub fn clear_table(&mut self) {
         self.table.clear();
+        self.repitition_table.clear();
+    }
+
+    pub fn clear_seen(&mut self) {
+        self.repitition_table.clear();
     }
 }
 

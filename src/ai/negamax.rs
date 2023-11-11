@@ -52,7 +52,7 @@ impl ABGuiPlayer {
             }
             return 0.0;
         }
-        if board.get_halfmove_clock() > 50 {
+        if board.get_halfmove_clock() > 100 {
             return 0.0;
         }
 
@@ -85,7 +85,7 @@ impl ABGuiPlayer {
     }
 
     fn evaluate_board(board: &Board) -> f32 {
-        let white_eval = board.get_material_difference() / 103.0;
+        let white_eval = (board.get_white_material() - board.get_black_material()) / 103.0;
         if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
     }
 
@@ -169,6 +169,14 @@ impl GuiPlayer for ABGuiPlayer {
     fn reset(&mut self) {
         
     }
+
+    fn update_game_history(&mut self, _zobrist: u64) {
+
+    }
+
+    fn reset_game_history(&mut self) {
+
+    }
 }
 
 
@@ -236,7 +244,7 @@ impl ABTransGuiPlayer {
             }
             return 0.0;
         }
-        if board.get_halfmove_clock() > 50 {
+        if board.get_halfmove_clock() > 100 {
             return 0.0;
         }
 
@@ -300,7 +308,7 @@ impl ABTransGuiPlayer {
     }
 
     fn evaluate_board(board: &Board) -> f32 {
-        let white_eval = board.get_material_difference() / 103.0;
+        let white_eval = (board.get_white_material() - board.get_black_material()) / 103.0;
         if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
     }
 
@@ -406,5 +414,15 @@ impl GuiPlayer for ABTransGuiPlayer {
         let mut tt_lock = self.trans_table.write().unwrap();
         tt_lock.clear_stats();
         tt_lock.clear_table();
+    }
+
+    fn update_game_history(&mut self, zobrist: u64) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.record_seen_position(zobrist);
+    }
+
+    fn reset_game_history(&mut self) {
+        let mut tt_lock = self.trans_table.write().unwrap();
+        tt_lock.clear_seen();
     }
 }

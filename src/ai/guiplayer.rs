@@ -20,4 +20,8 @@ pub trait GuiPlayer {
     fn close(&mut self);
 
     fn reset(&mut self);
+
+    fn update_game_history(&mut self, zobrist: u64);
+
+    fn reset_game_history(&mut self);
 }
