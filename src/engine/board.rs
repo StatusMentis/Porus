@@ -2,7 +2,7 @@
 
 use crate::engine::{bitboard::BitBoard, piece::{Piece, PieceColor, PieceType}, rules::Rules, chess_move::Move};
 
-use super::transposition::ZobristHasher;
+use super::{transposition::ZobristHasher, magic_bitboards::{BlockerMasks, MagicBoards}};
 
 pub struct Board {
     // 64 Bytes
@@ -14,6 +14,8 @@ pub struct Board {
     // Loop to find current checking pieces
     // Ordered by piece type. Promoted pawns stay in place
     attacking_bitboards : [BitBoard; 32],
+    white_occupancy: BitBoard,
+    black_occupancy: BitBoard,
 
     white_material: f32,
     black_material: f32,
@@ -50,17 +52,34 @@ impl Board {
             halfmove_clock: u8, fullmove_clock: u16, player_turn: PieceColor) -> Self {
         let mut b = Board {
             board, piece_loc, passantable, castle_rights, halfmove_clock, fullmove_clock, player_turn,
-            attacking_bitboards : [BitBoard::new(0); 32], white_material : 0.0, black_material: 0.0, fruit_phase: 24.0, 
-            zobrist_key: 0,
+            attacking_bitboards : [BitBoard::new(0); 32], white_occupancy: BitBoard::new(0), black_occupancy: BitBoard::new(0),
+            white_material : 0.0, black_material: 0.0, fruit_phase: 24.0, zobrist_key: 0,
         };
         b.zobrist_key = ZobristHasher::get_board_key(&b);
         for i in 0..32 {
+            let piece_loc = b.piece_loc[i];
+            if piece_loc == 64 {
+                continue;
+            }
+            if i < 16 {
+                b.white_occupancy = b.white_occupancy | BitBoard{ board : 0b1 << piece_loc };
+            } else {
+                b.black_occupancy = b.black_occupancy | BitBoard{ board : 0b1 << piece_loc };
+            }
+        }
+        let mut occupancy_map = (b.white_occupancy | b.black_occupancy) & !BitBoard::new(0b1 << b.get_piece_loc_by_index(16));
+        let masks = BlockerMasks::get_blocker_masks();
+        let m_boards = MagicBoards::get_magic_boards();
+        for i in 0..32 {
+            if i == 16 {
+                occupancy_map = (b.white_occupancy | b.black_occupancy) & !BitBoard::new(0b1 << b.get_piece_loc_by_index(0));
+            }
             let loc = piece_loc[i];
             if loc == 64 {
                 continue;
             }
             let piece = b.get_piece_at_index(loc);
-            b.attacking_bitboards[i] = Rules::generate_attack_bitboard(&b, piece, loc);
+            b.attacking_bitboards[i] = Rules::generate_attack_bitboard(piece, loc, occupancy_map, masks, m_boards);
 
             b.fruit_phase -= Piece::get_piece_phase_val(piece.get_piece_type());
 
@@ -112,16 +131,7 @@ impl Board {
     }
 
     pub fn get_player_occupancy_map(&self, player: PieceColor) -> BitBoard {
-        let mut om = BitBoard::new(0);
-        let piece_range = if player == PieceColor::White {0..16} else {16..32};
-        for i in piece_range {
-            let piece_loc = self.piece_loc[i];
-            if piece_loc == 64 {
-                continue;
-            }
-            om = om | BitBoard{ board : 0b1 << piece_loc };
-        }
-        om
+        if player == PieceColor::White {self.white_occupancy} else {self.black_occupancy}
     }
 
     pub fn get_left_castle_rights(&self) -> bool {
@@ -201,162 +211,217 @@ impl Board {
 
     pub fn apply_move(&self, mv: &Move) -> Self {
         let mut next_board = self.clone();
-        let mut moved_attack_blocker_board: BitBoard = BitBoard::new(0);
+        let moved_attack_blocker_board: BitBoard = BitBoard::new(0);
         let mut bitboards_to_update = [false; 32];
         let zobrist_hasher = ZobristHasher::get_hasher();
 
-        // Handle deletion of taken piece
-        let taking_piece_index = if !mv.is_passante {next_board.get_piece_index_by_loc(mv.to_loc_index)} else
-            {next_board.get_piece_index_by_loc(if self.player_turn == PieceColor::White {mv.to_loc_index - 8}
+        let (taking_piece_index, moved_attack_blocker_board) = next_board.update_taken_piece(zobrist_hasher, mv, moved_attack_blocker_board);
+
+        let (moved_piece, from_loc, moved_attack_blocker_board) = next_board.update_moved_piece(
+            zobrist_hasher, mv, moved_attack_blocker_board, &mut bitboards_to_update, taking_piece_index);
+
+        next_board.update_on_promotion(zobrist_hasher, mv, moved_piece);
+
+        next_board.update_rook_on_castle(zobrist_hasher, mv, &mut bitboards_to_update);
+
+        next_board.update_attack_bitboards(bitboards_to_update, moved_attack_blocker_board);
+
+        next_board.update_castle_rights(zobrist_hasher, moved_piece.get_piece_type(), mv, from_loc);
+
+        next_board.update_passante(zobrist_hasher, moved_piece.get_piece_type(), mv, from_loc);
+
+        next_board.update_clocks(moved_piece.get_piece_type(), taking_piece_index);
+
+        next_board.update_turn(zobrist_hasher);
+
+        next_board
+    }
+
+    fn update_taken_piece(&mut self, hasher: &ZobristHasher, mv: &Move, mut moved_attack_blocker_board: BitBoard)
+            -> (u8, BitBoard) {
+        let taking_piece_index = if !mv.is_passante {self.get_piece_index_by_loc(mv.to_loc_index)} else
+            {self.get_piece_index_by_loc(if self.player_turn == PieceColor::White {mv.to_loc_index - 8}
                 else {mv.to_loc_index + 8})};
         if taking_piece_index != 33 {
-            let taking_loc = next_board.piece_loc[taking_piece_index as usize];
-            let taking_piece = next_board.get_piece_at_index(taking_loc);
+            let taking_loc = self.piece_loc[taking_piece_index as usize];
+            let taking_piece = self.get_piece_at_index(taking_loc);
 
             // Assert not self-capture
-            assert_ne!(taking_piece.get_color(), next_board.get_player_turn());
+            assert_ne!(taking_piece.get_color(), self.get_player_turn());
 
             if mv.is_passante {
                 moved_attack_blocker_board = moved_attack_blocker_board | BitBoard::new(0b1 << taking_loc);
-                next_board.board[taking_loc as usize] = Piece::get_none();
+                self.board[taking_loc as usize] = Piece::get_none();
             }
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, taking_loc, taking_piece);
+            self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, taking_loc, taking_piece);
             if taking_piece.get_color() == PieceColor::White {
-                next_board.white_material -= taking_piece.get_piece_val()
+                self.white_material -= taking_piece.get_piece_val();
+                self.white_occupancy = self.white_occupancy & !BitBoard::new(0b1 << taking_loc);
             } else {
-                next_board.black_material -= taking_piece.get_piece_val()
+                self.black_material -= taking_piece.get_piece_val();
+                self.black_occupancy = self.black_occupancy & !BitBoard::new(0b1 << taking_loc);
             }
-            next_board.fruit_phase += Piece::get_piece_phase_val(taking_piece.get_piece_type());
-            next_board.piece_loc[taking_piece_index as usize] = 64;
+            self.fruit_phase += Piece::get_piece_phase_val(taking_piece.get_piece_type());
+            self.piece_loc[taking_piece_index as usize] = 64;
             // Okay to null out attacker board early. Won't be re-generated by moving blockers
-            next_board.attacking_bitboards[taking_piece_index as usize] = BitBoard::new(0);
+            self.attacking_bitboards[taking_piece_index as usize] = BitBoard::new(0);
         }
+        (taking_piece_index, moved_attack_blocker_board)
+    }
 
-        // Handle moving of moving piece
-        let from_loc = next_board.piece_loc[mv.moving_piece_index as usize];
-        let moved_piece = next_board.board[from_loc as usize];
+    fn update_moved_piece(&mut self, hasher: &ZobristHasher, mv: &Move, mut moved_attack_blocker_board: BitBoard,
+            bitboards_to_update: &mut [bool; 32], taking_index: u8) -> (Piece, u8, BitBoard) {
+        let from_loc = self.piece_loc[mv.moving_piece_index as usize];
+        let moved_piece = self.board[from_loc as usize];
 
         assert_ne!(moved_piece.get_piece_type(), PieceType::None);
-        assert_eq!(moved_piece.get_color(), next_board.get_player_turn());
+        assert_eq!(moved_piece.get_color(), self.get_player_turn());
 
-        next_board.board[mv.to_loc_index as usize] = moved_piece;
-        next_board.board[from_loc as usize] = Piece::get_none();
-        next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, from_loc, moved_piece);
-        next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, mv.to_loc_index, moved_piece);
+        self.board[mv.to_loc_index as usize] = moved_piece;
+        self.board[from_loc as usize] = Piece::get_none();
+        self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, from_loc, moved_piece);
+        self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, mv.to_loc_index, moved_piece);
         bitboards_to_update[mv.moving_piece_index as usize] = true;
         moved_attack_blocker_board = moved_attack_blocker_board | BitBoard::new(0b1 << from_loc);
-        if taking_piece_index == 33 || mv.is_passante {
+        if taking_index == 33 || mv.is_passante {
             moved_attack_blocker_board = moved_attack_blocker_board | BitBoard::new(0b1 << mv.to_loc_index);
         }
-        next_board.piece_loc[mv.moving_piece_index as usize] = mv.to_loc_index;
+        self.piece_loc[mv.moving_piece_index as usize] = mv.to_loc_index;
+        if moved_piece.get_color() == PieceColor::White {
+            self.white_occupancy = self.white_occupancy & !BitBoard::new(0b1 << from_loc);
+            self.white_occupancy = self.white_occupancy | BitBoard::new(0b1 << mv.to_loc_index);
+        } else {
+            self.black_occupancy = self.black_occupancy & !BitBoard::new(0b1 << from_loc);
+            self.black_occupancy = self.black_occupancy | BitBoard::new(0b1 << mv.to_loc_index);
+        }
+        (moved_piece, from_loc, moved_attack_blocker_board)
+    }
 
-        // Handle promotion of moving piece
+    fn update_on_promotion(&mut self, hasher: &ZobristHasher, mv: &Move, moved_piece: Piece) {
         if mv.promote_to != PieceType::None {
             let new_piece = moved_piece.set_piece_type(mv.promote_to);
-            next_board.board[mv.to_loc_index as usize] = new_piece;
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, mv.to_loc_index, moved_piece);
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, mv.to_loc_index, new_piece);
+            self.board[mv.to_loc_index as usize] = new_piece;
+            self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, mv.to_loc_index, moved_piece);
+            self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, mv.to_loc_index, new_piece);
             let value_change = new_piece.get_piece_val() - moved_piece.get_piece_val();
             if moved_piece.get_color() == PieceColor::White {
-                next_board.white_material += value_change;
+                self.white_material += value_change;
             } else {
-                next_board.black_material += value_change
+                self.black_material += value_change
             }
-            next_board.fruit_phase += Piece::get_piece_phase_val(moved_piece.get_piece_type());
-            next_board.fruit_phase -= Piece::get_piece_phase_val(mv.promote_to);
+            self.fruit_phase += Piece::get_piece_phase_val(moved_piece.get_piece_type());
+            self.fruit_phase -= Piece::get_piece_phase_val(mv.promote_to);
         }
+    }
 
-        // Handle movement of rook if castling
+    fn update_rook_on_castle(&mut self, hasher: &ZobristHasher, mv: &Move, bitboards_to_update: &mut [bool; 32]) {
         if mv.is_left_castle {
             let castle_from_loc = mv.to_loc_index - 2;
             let castle_to_loc = mv.to_loc_index + 1;
-            let castle_ind = next_board.get_piece_index_by_loc(castle_from_loc);
-            let rook = next_board.board[castle_from_loc as usize];
+            let castle_ind = self.get_piece_index_by_loc(castle_from_loc);
+            let rook = self.board[castle_from_loc as usize];
 
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_from_loc, rook);
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_to_loc, rook);
-            next_board.board[castle_to_loc as usize] = rook;
-            next_board.board[castle_from_loc as usize] = Piece::get_none();
-            next_board.piece_loc[castle_ind as usize] = castle_to_loc;
+            self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, castle_from_loc, rook);
+            self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, castle_to_loc, rook);
+            self.board[castle_to_loc as usize] = rook;
+            self.board[castle_from_loc as usize] = Piece::get_none();
+            self.piece_loc[castle_ind as usize] = castle_to_loc;
+            if rook.get_color() == PieceColor::White {
+                self.white_occupancy = self.white_occupancy & !BitBoard::new(0b1 << castle_from_loc);
+                self.white_occupancy = self.white_occupancy | BitBoard::new(0b1 << castle_to_loc);
+            } else {
+                self.black_occupancy = self.black_occupancy & !BitBoard::new(0b1 << castle_from_loc);
+                self.black_occupancy = self.black_occupancy | BitBoard::new(0b1 << castle_to_loc);
+            }
 
             // Only horizontal rays are changed. Taken care of by primary move blocker update. No need to add castle blocker update
             bitboards_to_update[castle_ind as usize] = true;
         } else if mv.is_right_castle {
             let castle_from_loc = mv.to_loc_index + 1;
             let castle_to_loc = mv.to_loc_index - 1;
-            let castle_ind = next_board.get_piece_index_by_loc(castle_from_loc);
-            let rook = next_board.board[castle_from_loc as usize];
+            let castle_ind = self.get_piece_index_by_loc(castle_from_loc);
+            let rook = self.board[castle_from_loc as usize];
 
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_from_loc, rook);
-            next_board.zobrist_key ^= ZobristHasher::get_piece_key(zobrist_hasher, castle_to_loc, rook);
-            next_board.board[castle_to_loc as usize] = rook;
-            next_board.board[castle_from_loc as usize] = Piece::get_none();
-            next_board.piece_loc[castle_ind as usize] = castle_to_loc;
+            self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, castle_from_loc, rook);
+            self.zobrist_key ^= ZobristHasher::get_piece_key(hasher, castle_to_loc, rook);
+            self.board[castle_to_loc as usize] = rook;
+            self.board[castle_from_loc as usize] = Piece::get_none();
+            self.piece_loc[castle_ind as usize] = castle_to_loc;
+            if rook.get_color() == PieceColor::White {
+                self.white_occupancy = self.white_occupancy & !BitBoard::new(0b1 << castle_from_loc);
+                self.white_occupancy = self.white_occupancy | BitBoard::new(0b1 << castle_to_loc);
+            } else {
+                self.black_occupancy = self.black_occupancy & !BitBoard::new(0b1 << castle_from_loc);
+                self.black_occupancy = self.black_occupancy | BitBoard::new(0b1 << castle_to_loc);
+            }
 
             bitboards_to_update[castle_ind as usize] = true;
         }
+    }
 
-        // Collect attack bitboards that need updating
-        for i in 0..32 {
-            if (next_board.attacking_bitboards[i] & moved_attack_blocker_board).board != 0 {
-                bitboards_to_update[i as usize] = true;
-            }
-        }
-        // Update attack bitboards
-        for i in 0..32 {
-            if !bitboards_to_update[i] {
+    fn update_attack_bitboards(&mut self, bitboards_to_update: [bool; 32], moved_attack_blocker_board: BitBoard) {
+        let blocker_masks = BlockerMasks::get_blocker_masks();
+        let magic_boards = MagicBoards::get_magic_boards();
+        let occupancy_map = (self.white_occupancy | self.black_occupancy) & !BitBoard::new(0b1 << self.get_piece_loc_by_index(16));
+        for i in 0..16 {
+            if !bitboards_to_update[i] && (self.attacking_bitboards[i] & moved_attack_blocker_board).board == 0 {
                 continue;
             }
-            let p_loc = next_board.piece_loc[i as usize];
-            let p = next_board.board[p_loc as usize];
-            next_board.attacking_bitboards[i as usize] = Rules::generate_attack_bitboard(&next_board, p, p_loc);
+            let p_loc = self.piece_loc[i as usize];
+            let p = self.board[p_loc as usize];
+            self.attacking_bitboards[i as usize] = Rules::generate_attack_bitboard(
+                    p, p_loc, occupancy_map, blocker_masks, magic_boards);
         }
 
-        // Handle castling rights update. Could be more efficient...
-        next_board.zobrist_key ^= ZobristHasher::get_castle_rights_key(zobrist_hasher, next_board.castle_rights);
-        if next_board.board[mv.to_loc_index as usize].get_piece_type() == PieceType::King {
-            next_board.castle_rights = if next_board.player_turn == PieceColor::White
-                {next_board.castle_rights & 0b11111100} else {next_board.castle_rights & 0b11110011};
-        }
-        if next_board.board[0].get_piece_type() != PieceType::Rook || next_board.board[0].get_color() != PieceColor::White {
-            next_board.castle_rights = next_board.castle_rights & 0b11111101;
-        }
-        if next_board.board[7].get_piece_type() != PieceType::Rook || next_board.board[7].get_color() != PieceColor::White {
-            next_board.castle_rights = next_board.castle_rights & 0b11111110;
-        }
-        if next_board.board[56].get_piece_type() != PieceType::Rook || next_board.board[56].get_color() != PieceColor::Black {
-            next_board.castle_rights = next_board.castle_rights & 0b11110111;
-        }
-        if next_board.board[63].get_piece_type() != PieceType::Rook || next_board.board[63].get_color() != PieceColor::Black {
-            next_board.castle_rights = next_board.castle_rights & 0b11111011;
-        }
-        next_board.zobrist_key ^= ZobristHasher::get_castle_rights_key(zobrist_hasher, next_board.castle_rights);
-
-        // Handle passante rights
-        next_board.zobrist_key ^= ZobristHasher::get_passantable_key(zobrist_hasher, next_board.passantable);
-        next_board.passantable = 64;
-        if next_board.board[mv.to_loc_index as usize].get_piece_type() == PieceType::Pawn {
-            if (from_loc as i8 - mv.to_loc_index as i8).abs() == 16 {
-                next_board.passantable = (from_loc + mv.to_loc_index) / 2;
+        let occupancy_map = (self.white_occupancy | self.black_occupancy) & !BitBoard::new(0b1 << self.get_piece_loc_by_index(0));
+        for i in 16..32 {
+            if !bitboards_to_update[i] && (self.attacking_bitboards[i] & moved_attack_blocker_board).board == 0 {
+                continue;
             }
+            let p_loc = self.piece_loc[i as usize];
+            let p = self.board[p_loc as usize];
+            self.attacking_bitboards[i as usize] = Rules::generate_attack_bitboard(
+                    p, p_loc, occupancy_map, blocker_masks, magic_boards);
         }
-        next_board.zobrist_key ^= ZobristHasher::get_passantable_key(zobrist_hasher, next_board.passantable);
+    }
 
-        // Update move clocks
-        if !(next_board.board[mv.to_loc_index as usize].get_piece_type() == PieceType::Pawn || taking_piece_index != 33) {
-            next_board.halfmove_clock += 1;
+    fn update_castle_rights(&mut self, hasher: &ZobristHasher, moved_piece_type: PieceType, mv: &Move, from_loc: u8) {
+        self.zobrist_key ^= ZobristHasher::get_castle_rights_key(hasher, self.castle_rights);
+        if moved_piece_type == PieceType::King {
+            self.castle_rights = if self.player_turn == PieceColor::White
+                {self.castle_rights & 0b11111100} else {self.castle_rights & 0b11110011};
+        }
+        let w_left_castle = (self.castle_rights & 0b00000010 == 2 && mv.to_loc_index != 0 && from_loc != 0) as u8;
+        let w_right_castle = (self.castle_rights & 0b00000001 == 1 && mv.to_loc_index != 7 && from_loc != 7) as u8;
+        let b_left_castle = (self.castle_rights & 0b00001000 == 8 && mv.to_loc_index != 56 && from_loc != 56) as u8;
+        let b_right_castle = (self.castle_rights & 0b00000100 == 4 && mv.to_loc_index != 63 && from_loc != 63) as u8;
+        self.castle_rights = w_left_castle << 1 | w_right_castle | b_left_castle << 3 | b_right_castle << 2;
+        self.zobrist_key ^= ZobristHasher::get_castle_rights_key(hasher, self.castle_rights);
+    }
+
+    fn update_passante(&mut self, hasher: &ZobristHasher, moved_piece_type: PieceType, mv: &Move, from_loc: u8) {
+        self.zobrist_key ^= ZobristHasher::get_passantable_key(hasher, self.passantable);
+        self.passantable = 64;
+        if moved_piece_type == PieceType::Pawn && (from_loc as i8 - mv.to_loc_index as i8).abs() == 16 {
+            self.passantable = (from_loc + mv.to_loc_index) / 2;
+        }
+        self.zobrist_key ^= ZobristHasher::get_passantable_key(hasher, self.passantable);
+    }
+
+    fn update_clocks(&mut self, moved_piece_type: PieceType, taking_index: u8) {
+        if moved_piece_type != PieceType::Pawn && taking_index == 33 {
+            self.halfmove_clock += 1;
         } else {
-            next_board.halfmove_clock = 0;
+            self.halfmove_clock = 0;
         }
-        if next_board.player_turn == PieceColor::Black {
-            next_board.fullmove_clock += 1;
+        if self.player_turn == PieceColor::Black {
+            self.fullmove_clock += 1;
         }
+    }
 
-        // Update turn
-        next_board.player_turn = !self.player_turn;
-        next_board.zobrist_key ^= ZobristHasher::get_black_turn_key(zobrist_hasher);
-
-        next_board
+    fn update_turn(&mut self, hasher: &ZobristHasher) {
+        self.player_turn = !self.player_turn;
+        self.zobrist_key ^= ZobristHasher::get_black_turn_key(hasher);
     }
 }
 
@@ -365,6 +430,8 @@ impl Clone for Board {
         Self { 
             board: self.board.clone(),
             attacking_bitboards: self.attacking_bitboards.clone(),
+            white_occupancy: self.white_occupancy.clone(),
+            black_occupancy: self.black_occupancy.clone(),
             white_material: self.white_material,
             black_material: self.black_material,
             fruit_phase: self.fruit_phase,

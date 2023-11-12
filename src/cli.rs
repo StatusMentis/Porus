@@ -6,7 +6,7 @@ mod engine;
 use ai::eval::eval_board;
 #[allow(unused_imports)]
 use ai::{negamax::ABTransGuiPlayer, iterative_deepening::IterDeepNegamaxPlayer};
-use engine::transposition::TranspositionTable;
+use engine::{transposition::TranspositionTable, magic_bitboards::MagicBoards};
 use nannou::rand::{self, Rng};
 
 #[allow(unused_imports)]
@@ -15,6 +15,7 @@ use crate::ai::{minimax::MiniMaxGuiPlayer, guiplayer::GuiPlayer, negamax::ABGuiP
 use crate::engine::{rules::Rules, board::Board, piece::PieceColor, board_serdes::BoardSerDes};
 
 fn main() {
+    let _ = MagicBoards::get_magic_boards();
     compare_ai_vs();
 }
 

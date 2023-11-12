@@ -4,6 +4,7 @@ use std::time::Instant;
 
 #[allow(unused_imports)]
 use ai::eval::{eval_board, simple_mat_eval};
+use engine::magic_bitboards::MagicBoards;
 use engine::transposition::TranspositionTable;
 use nannou::{prelude::*, image};
 use nannou::color::rgb_u32;
@@ -75,6 +76,7 @@ impl GuiBuilder {
             piece_textures[i] = Some(wgpu::Texture::from_image(app, &im));
         }
 
+        let _ = MagicBoards::get_magic_boards();
         let mut m = Model {
             piece_textures,
             board : Board::starting_pos(),

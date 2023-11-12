@@ -1,5 +1,7 @@
 use crate::engine::{board::Board, bitboard::BitBoard, piece::{PieceType, Piece, PieceColor}, chess_move::Move};
 
+use super::magic_bitboards::{MagicBoards, BlockerMasks};
+
 pub struct Rules;
 
 impl Rules {
@@ -365,75 +367,34 @@ impl Rules {
         pin_masks
     }
 
-    pub fn generate_attack_bitboard(board: &Board, piece: Piece, loc: u8) -> BitBoard {
+    // Note that occupancy map should not contains the king of the opposite color as piece
+    pub fn generate_attack_bitboard(piece: Piece, loc: u8, occupancy: BitBoard, masks: &BlockerMasks, m_boards: &MagicBoards) -> BitBoard {
         match piece.get_piece_type() {
             PieceType::King => {
-                let king_attack_pattern = BitBoard::new(0b00000000_00000000_00011100_00010100_00011100_00000000_00000000_00000000);
-                return king_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 4);
+                return MagicBoards::get_king_attacks(loc, m_boards);
             },
             PieceType::Queen => {
-                let eq_rook = Piece::get_none().set_piece_type(PieceType::Rook).set_color(piece.get_color());
-                let eq_bish = Piece::get_none().set_piece_type(PieceType::Bishop).set_color(piece.get_color());
-                return Rules::generate_attack_bitboard(board, eq_bish, loc)
-                    | Rules::generate_attack_bitboard(board, eq_rook, loc);
+                return MagicBoards::get_bishop_attacks(loc, occupancy, masks, m_boards)
+                    | MagicBoards::get_rook_attacks(loc, occupancy, masks, m_boards);
             },
             PieceType::Bishop => {
-                let mut bishop_attacks = BitBoard::new(0);
-                for dir in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
-                    for i in 1..8 {
-                        let attack_pos = ((loc as i8) % 8 + i * dir.0, (loc as i8) / 8 + i * dir.1);
-                        if attack_pos.0 < 0 || attack_pos.0 > 7 || attack_pos.1 < 0 || attack_pos.1 > 7 {
-                            break;
-                        }
-                        let attack_index = (attack_pos.1 * 8 + attack_pos.0) as u8;
-                        bishop_attacks = BitBoard { board: bishop_attacks.board | (0b1 << attack_index)};
-                        let targeted_piece = board.get_piece_at_index(attack_index);
-                        if !(targeted_piece.is_none() ||
-                                (targeted_piece.get_piece_type() == PieceType::King)
-                                && targeted_piece.get_color() != piece.get_color()) {
-                            break;
-                        }
-                    }
-                }
-                return bishop_attacks;
+                return MagicBoards::get_bishop_attacks(loc, occupancy, masks, m_boards);
             },
             PieceType::Rook => {
-                let mut rook_attacks = BitBoard::new(0);
-                for dir in [(-1, 0), (0, -1), (1, 0), (0, 1)] {
-                    for i in 1..8 {
-                        let attack_pos = ((loc as i8) % 8 + i * dir.0, (loc as i8) / 8 + i * dir.1);
-                        if attack_pos.0 < 0 || attack_pos.0 > 7 || attack_pos.1 < 0 || attack_pos.1 > 7 {
-                            break;
-                        }
-                        let attack_index = (attack_pos.1 * 8 + attack_pos.0) as u8;
-                        rook_attacks = BitBoard { board: rook_attacks.board | (0b1 << attack_index)};
-                        let targeted_piece = board.get_piece_at_index(attack_index);
-                        if !(targeted_piece.is_none() ||
-                                (targeted_piece.get_piece_type() == PieceType::King)
-                                && targeted_piece.get_color() != piece.get_color()) {
-                            break;
-                        }
-                    }
-                }
-                return rook_attacks;
+                return MagicBoards::get_rook_attacks(loc, occupancy, masks, m_boards);
             },
             PieceType::Knight => {
-                let knight_attack_pattern = BitBoard::new(0b00000000_00010100_00100010_00000000_00100010_00010100_00000000_00000000);
-                return knight_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 4);
+                return MagicBoards::get_knight_attacks(loc, m_boards);
             },
             PieceType::Pawn => {
-                let pawn_attack_pattern = BitBoard::new(0b00000000_00000000_00010100_00000000_00000000_00000000_00000000_00000000);
-                match piece.get_color() {
-                    PieceColor::White => {
-                        return pawn_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 4);
-                    },
-                    PieceColor::Black => {
-                        return pawn_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 6);
-                    }
+                if piece.get_color() == PieceColor::White {
+                    return MagicBoards::get_white_pawn_attacks(loc, m_boards);
+                } else {
+                    return MagicBoards::get_black_pawn_attacks(loc, m_boards);
                 }
             },
-            _ => {
-                panic!()
+            PieceType::None => {
+                return BitBoard::new(0);
             }
         }
     }
