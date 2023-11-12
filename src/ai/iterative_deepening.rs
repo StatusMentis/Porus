@@ -96,7 +96,8 @@ impl IterDeepNegamaxPlayer {
             return (None, self.quiesce(board, alpha, beta, u8::MAX), stop_rx.try_recv().is_ok());
             //return (None, (self.eval_fn)(board), stop_rx.try_recv().is_ok());
         }
-        let moves = Rules::get_all_moves(board);
+        let mut mv_a = [None; 218];
+        let moves = Rules::get_all_moves(board, &mut mv_a);
         if moves.is_empty() {
             if Rules::is_in_check(&board) {
                 return (None, f32::NEG_INFINITY, false);
@@ -109,11 +110,10 @@ impl IterDeepNegamaxPlayer {
 
 
         // Generate next boards and order
-        let mut future_boards: Vec<(Board, &Move, f32)> = vec![];
-        for mv in &moves {
-            let fut_board = board.apply_move(mv);
+        let mut future_boards: Box<[(Board, &Move, f32)]> = moves.iter().map(|mv| -> (Board, &Move, f32) {
+            let fut_board = board.apply_move(mv.as_ref().unwrap());
             let eval;
-            if prev_best_mv.is_some() && prev_best_mv.as_ref().unwrap().eq(mv) {
+            if prev_best_mv.is_some() && prev_best_mv.as_ref().unwrap().eq(mv.as_ref().unwrap()) {
                 // Always take previous best move as first. Sometimes not recognized as best if results in checkmate or stalemate.
                 // Anything that doesn't write new entry
                 eval = f32::NEG_INFINITY;
@@ -126,10 +126,10 @@ impl IterDeepNegamaxPlayer {
                     eval = trans_entry.unwrap().eval;
                 }
             } else {
-                eval = -1.0 * Self::evaluate_move(&board, mv);
+                eval = -1.0 * Self::evaluate_move(&board, mv.as_ref().unwrap());
             }
-            future_boards.push((fut_board, mv, eval));
-        }
+            (fut_board, mv.as_ref().unwrap(), eval)
+        }).collect();
         future_boards.sort_by(|b1, b2| b1.2.partial_cmp(&b2.2).unwrap());
 
 
@@ -199,32 +199,36 @@ impl IterDeepNegamaxPlayer {
         alpha = alpha.max(stand_pat);
 
         // TODO: Special move gen for capture/promotion moves
-        let mvs = Rules::get_all_moves(board);
-        let mut captures: Vec<(Move, f32)> = vec![];
-        for mv in mvs {
+        let mut mv_a = [None; 218];
+        let mvs = Rules::get_all_moves(board, &mut mv_a);
+        let mut captures: Box<[(&Move, f32)]> = mvs.iter().filter(|mv_opt| -> bool {
+            let mv = mv_opt.as_ref().unwrap();
             let is_promoting = mv.promote_to != PieceType::None;
             let taking_piece = board.get_piece_at_index(mv.to_loc_index);
             if taking_piece.is_none() && !is_promoting {
-                continue;
+                return false;
             }
 
             let move_eval = Self::evaluate_move(board, &mv);
             if move_eval < -0.4 {
-                continue;
+                return false;
             }
 
             let delta = stand_pat + 2.1 / 103.0 + 
                 if is_promoting {(Piece::get_piece_type_val(mv.promote_to) + 9.0) / 103.0} else
                 {Piece::get_piece_type_val(taking_piece.get_piece_type()) / 103.0};
             if delta < alpha {
-                continue;
+                return false;
             }
-
-            captures.push((mv, move_eval));
-        }
+            return true
+        }).map(|mv_opt| -> (&Move, f32) {
+            let mv = mv_opt.as_ref().unwrap();
+            let move_eval = Self::evaluate_move(board, &mv);
+            (&mv, move_eval)
+        }).collect();
         captures.sort_by(|mv1, mv2| mv1.1.partial_cmp(&mv2.1).unwrap().reverse());
 
-        for cap in captures {
+        for cap in captures.iter() {
             let b_next = board.apply_move(&cap.0);
             let val = -1.0 * self.quiesce(&b_next, -1.0 * beta, -1.0 * alpha, depth - 1);
 

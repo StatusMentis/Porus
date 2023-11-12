@@ -72,7 +72,8 @@ impl GuiPlayer for HumanGuiPlayer {
     }
 
     fn handle_opponent_board_update(&mut self, board: &Board, _mv: Option<&Move>) {
-        self.moves_list = Rules::get_all_moves(board);
+        let mut mv_a = [None; 218];
+        self.moves_list = Rules::get_all_moves(board, &mut mv_a).iter().map(|mv| -> Move {mv.as_ref().unwrap().clone()}).collect();
     }
 
     fn get_id(&self) -> &str {

@@ -36,7 +36,8 @@ impl MiniMaxGuiPlayer {
             return -1.0 * Self::evaluate_board(&next);
         }
 
-        let next_moves = Rules::get_all_moves(&next);
+        let mut mv_a = [None; 218];
+        let next_moves = Rules::get_all_moves(&next, &mut mv_a);
 
         if next_moves.is_empty() {
             if Rules::is_in_check(&next) {
@@ -49,8 +50,8 @@ impl MiniMaxGuiPlayer {
         }
 
         let mut downstream_qualities: Vec<f32> = vec![];
-        for nmv in next_moves {
-            downstream_qualities.push(Self::rollout_move(&next, &nmv, depth - 1));
+        for nmv in next_moves.iter() {
+            downstream_qualities.push(Self::rollout_move(&next, nmv.as_ref().unwrap(), depth - 1));
         }
         
         -1.0 * downstream_qualities.iter().copied().fold(f32::NAN, f32::max)
@@ -63,9 +64,10 @@ impl MiniMaxGuiPlayer {
 
     fn pick_move(board: &Board, depth: u8) -> Move {
         let mut move_qualities: Vec<f32> = vec![];
-        let moves: Vec<Move> = Rules::get_all_moves(&board);
-        for mv in &moves {
-            move_qualities.push(Self::rollout_move(&board, mv, depth));
+        let mut mv_a = [None; 218];
+        let moves = Rules::get_all_moves(&board, &mut mv_a);
+        for mv in moves.iter() {
+            move_qualities.push(Self::rollout_move(&board, mv.as_ref().unwrap(), depth));
         }
 
         let mut max_move: (Vec<usize>, f32) = (vec![], f32::NEG_INFINITY);
@@ -81,7 +83,7 @@ impl MiniMaxGuiPlayer {
         let move_sel: usize = max_move.0[rng.gen_range(0..max_move.0.len())];
 
         //println!("AI spent {:.2?} thinking", turn_start.elapsed());
-        moves[move_sel]
+        moves[move_sel].as_ref().unwrap().clone()
     }
 }
 

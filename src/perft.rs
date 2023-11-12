@@ -187,12 +187,13 @@ fn perft(board: Board, depth: u8) -> u64 {
     }
 
     let mut downstream_nodes = 0;
-    for mv in Rules::get_all_moves(&board) {
+    let mut mv_a = [None; 218];
+    for mv in Rules::get_all_moves(&board, &mut mv_a).iter() {
         //if depth == 1 {
         //print!("Move piece {} at {} to {}: ", board.get_piece_at_index(board.get_piece_loc_by_index(mv.moving_piece_index)).get_string(),
         //    board.get_piece_loc_by_index(mv.moving_piece_index), mv.to_loc_index);
         //}
-        let next_board = board.apply_move(&mv);
+        let next_board = board.apply_move(mv.as_ref().unwrap());
         let descendents = perft(next_board, depth - 1);
         downstream_nodes += descendents;
         //if depth == 1 {
@@ -204,15 +205,16 @@ fn perft(board: Board, depth: u8) -> u64 {
 
 #[allow(dead_code)]
 fn bulk_perft(board: Board, depth: u8) -> u64 {
-    let moves = Rules::get_all_moves(&board);
+    let mut mv_a = [None; 218];
+    let moves = Rules::get_all_moves(&board, &mut mv_a);
 
     if depth == 1 {
         return moves.len() as u64;
     }
 
     let mut downstream_nodes = 0;
-    for mv in moves {
-        let next_board = board.apply_move(&mv);
+    for mv in moves.iter() {
+        let next_board = board.apply_move(mv.as_ref().unwrap());
         downstream_nodes += bulk_perft(next_board, depth - 1);
     }
     downstream_nodes
