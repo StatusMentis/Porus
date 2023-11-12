@@ -33,6 +33,7 @@ impl Rules {
         let opponent_attack_map = board.get_player_attack_map(!board.get_player_turn());
         let friendly_occupancy = board.get_player_occupancy_map(board.get_player_turn());
         let opponent_occupancy = board.get_player_occupancy_map(!board.get_player_turn());
+        let all_occupancy = friendly_occupancy | opponent_occupancy;
 
         let king_loc = board.get_piece_loc_by_index(piece_index_start);
         let (push_mask, cap_mask) = Rules::get_push_capture_masks(board, king_loc);
@@ -53,8 +54,7 @@ impl Rules {
             match piece.get_piece_type() {
                 PieceType::King => {
                     let valid_moves = naive_am & !opponent_attack_map & !friendly_occupancy;
-                    move_ptr = Rules::build_moves_from_bitboard(valid_moves, p_ind, 8, &mut moves_a, move_ptr);
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
 
                     if push_mask.board == 0 && cap_mask.board == 0 {
                         // Double check, only king moves are valid
@@ -63,44 +63,34 @@ impl Rules {
                 },
                 PieceType::Queen => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    move_ptr = Rules::build_moves_from_bitboard(valid_moves, p_ind, 8, &mut moves_a, move_ptr);
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Bishop => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    move_ptr = Rules::build_moves_from_bitboard(valid_moves, p_ind, 8, &mut moves_a, move_ptr);
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Rook => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    move_ptr = Rules::build_moves_from_bitboard(valid_moves, p_ind, 8, &mut moves_a, move_ptr);
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Knight => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    move_ptr = Rules::build_moves_from_bitboard(valid_moves, p_ind, 8, &mut moves_a, move_ptr);
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Pawn => {
-                    let mut naive_push = BitBoard::new(0b1 << loc).shift(0, 1 - piece_index_start as i8 / 8);
+                    let mut naive_push = BitBoard::new(0b1 << (loc + 8 - piece_index_start));
                     let pawn_double_push_rank = (loc / 8 == 1 && board.get_player_turn() == PieceColor::White)
                         || (loc / 8 == 6 && board.get_player_turn() == PieceColor::Black);
-                    if (naive_push & !friendly_occupancy & !opponent_occupancy).board != 0 && pawn_double_push_rank {
-                        naive_push = naive_push | BitBoard::new(0b1 << loc).shift(0, 2 - piece_index_start as i8 / 4);
+                    if (naive_push & !all_occupancy).board != 0 && pawn_double_push_rank {
+                        naive_push = naive_push | BitBoard::new(0b1 << (loc + 16 - 2 * piece_index_start));
                     }
-                    //println!("Naive push board: {}", naive_push.get_string());
-                    //println!("Pin mask board: {}", pin_masks[(p_ind - piece_index_start) as usize].get_string());
-                    let valid_pushes = naive_push & !friendly_occupancy & !opponent_occupancy & push_mask & pin_masks[(p_ind - piece_index_start) as usize];
-                    //println!("Valid push board: {}", valid_pushes.get_string());
+                    let valid_pushes = naive_push & !all_occupancy & push_mask & pin_masks[(p_ind - piece_index_start) as usize];
                     let valid_captures = naive_am & opponent_occupancy & cap_mask & pin_masks[(p_ind - piece_index_start) as usize];
-                    //println!("Valid cap board: {}", valid_captures.get_string());
                     let valid_moves = valid_pushes | valid_captures;
-                    move_ptr = Rules::build_moves_from_bitboard(valid_moves, p_ind,
-                        if board.get_player_turn() == PieceColor::White {7} else {0}, &mut moves_a, move_ptr);
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::None => {
-                    panic!()
+                    continue;
                 }
             }
         }
@@ -110,7 +100,7 @@ impl Rules {
             if board.get_right_castle_rights() {
                 let castle_mask = if board.get_player_turn() == PieceColor::White
                     {BitBoard::new(0b1100000)} else {BitBoard::new(0b1100000 << (7*8))};
-                if (castle_mask & (friendly_occupancy | opponent_occupancy | opponent_attack_map)).board == 0 {
+                if (castle_mask & (all_occupancy | opponent_attack_map)).board == 0 {
                     moves_a[move_ptr] = Some(Move { moving_piece_index: piece_index_start,
                         to_loc_index: if board.get_player_turn() == PieceColor::White {6} else {62},
                         promote_to: PieceType::None,
@@ -126,7 +116,7 @@ impl Rules {
                     {BitBoard::new(0b1110)} else {BitBoard::new(0b1110 << (7*8))};
                 let king_mask = if board.get_player_turn() == PieceColor::White
                     {BitBoard::new(0b1100)} else {BitBoard::new(0b1100 << (7*8))};
-                if (castle_mask & (friendly_occupancy | opponent_occupancy)).board == 0
+                if (castle_mask & (all_occupancy)).board == 0
                         && (king_mask & opponent_attack_map).board == 0 {
                     moves_a[move_ptr] = Some(Move { moving_piece_index: piece_index_start,
                         to_loc_index: if board.get_player_turn() == PieceColor::White {2} else {58},
@@ -206,12 +196,31 @@ impl Rules {
         return Box::new(&moves_a[0..move_ptr]);
     }
 
-    fn build_moves_from_bitboard(mut valid_move_tos: BitBoard, moving_piece_index: u8, promotion_rank: u8,
+    fn build_moves_from_bitboard_non_pawn(mut valid_move_tos: BitBoard, moving_piece_index: u8,
             moves: &mut [Option<Move>; 218], mut move_ptr: usize) -> usize {
         while valid_move_tos.board != 0 {
             let move_to_loc = valid_move_tos.board.trailing_zeros() as u8;
             valid_move_tos = valid_move_tos & BitBoard::new(!(0b1 << move_to_loc));
-            if move_to_loc / 8 == promotion_rank {
+            moves[move_ptr] = Some(Move {
+                moving_piece_index,
+                promote_to: PieceType::None,
+                to_loc_index: move_to_loc,
+                is_passante: false,
+                is_left_castle: false,
+                is_right_castle: false,
+            });
+            move_ptr += 1;
+        }
+        move_ptr
+    }
+
+    fn build_moves_from_bitboard_pawn(mut valid_move_tos: BitBoard, moving_piece_index: u8,
+            moves: &mut [Option<Move>; 218], mut move_ptr: usize) -> usize {
+        while valid_move_tos.board != 0 {
+            let move_to_loc = valid_move_tos.board.trailing_zeros() as u8;
+            valid_move_tos = valid_move_tos & BitBoard::new(!(0b1 << move_to_loc));
+            let move_to_rank = move_to_loc / 8;
+            if move_to_rank == 0 || move_to_rank == 7 {
                 moves[move_ptr] = Some(Move {
                     moving_piece_index,
                     promote_to: PieceType::Queen,
@@ -279,10 +288,11 @@ impl Rules {
                 continue;
             }
             let hit_piece = board.get_piece_at_index(ray_loc);
-            if hit_piece.get_piece_type() == PieceType::None {
+            let hit_type = hit_piece.get_piece_type();
+            if hit_type == PieceType::None {
                 continue;
             }
-            if (hit_piece.get_piece_type() == PieceType::Rook || hit_piece.get_piece_type() == PieceType::Queen)
+            if (hit_type == PieceType::Rook || hit_type == PieceType::Queen)
                     && hit_piece.get_color() != board.get_player_turn() {
                 return true;
             }

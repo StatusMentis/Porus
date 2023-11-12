@@ -130,8 +130,6 @@ impl IterDeepNegamaxPlayer {
             }
             (fut_board, mv.as_ref().unwrap(), eval)
         }).collect();
-        future_boards.sort_by(|b1, b2| b1.2.partial_cmp(&b2.2).unwrap());
-
 
         // Explore down tree and make cutoffs. First add root pos to repetition table
         let mut value = f32::NEG_INFINITY;
@@ -141,6 +139,17 @@ impl IterDeepNegamaxPlayer {
             t_tab.record_seen_position(board.get_zobrist());
         }
         for i in 0..future_boards.len() {
+            // Selection sort the next best value
+            let mut best_ind = i;
+            let mut best_val = future_boards[i].2;
+            for swap_i in (i+1)..future_boards.len() {
+                if future_boards[swap_i].2 < best_val {
+                    best_ind = swap_i;
+                    best_val = future_boards[swap_i].2;
+                }
+            }
+            future_boards.swap(i, best_ind);
+
             let future_board = &future_boards[i];
             let (_, mut new_val, stopped) = self.negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha, stop_rx, false);
             new_val *= -1.0;
@@ -226,10 +235,20 @@ impl IterDeepNegamaxPlayer {
             let move_eval = Self::evaluate_move(board, &mv);
             (&mv, move_eval)
         }).collect();
-        captures.sort_by(|mv1, mv2| mv1.1.partial_cmp(&mv2.1).unwrap().reverse());
 
-        for cap in captures.iter() {
-            let b_next = board.apply_move(&cap.0);
+        for i in 0..captures.len() {
+            // Selection sort the next best value
+            let mut best_ind = i;
+            let mut best_val = captures[i].1;
+            for swap_i in (i+1)..captures.len() {
+                if captures[swap_i].1 > best_val {
+                    best_ind = swap_i;
+                    best_val = captures[swap_i].1;
+                }
+            }
+            captures.swap(i, best_ind);
+
+            let b_next = board.apply_move(captures[i].0);
             let val = -1.0 * self.quiesce(&b_next, -1.0 * beta, -1.0 * alpha, depth - 1);
 
             if val >= beta {

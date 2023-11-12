@@ -56,6 +56,7 @@ impl BitBoard {
             | rank5 << 32 | rank6 << 40 | rank7 << 48 | rank8 << 56 }
     }
 
+    // Should generally be avoided due to branching
     pub fn shift(&self, x: i8, y: i8) -> Self {
         let new_board = if x < 0 {self.shift_left(x.abs() as u8)} else {self.shift_right(x as u8)};
         if y < 0 {new_board.shift_down(y.abs() as u8)} else {new_board.shift_up(y as u8)}
