@@ -44,7 +44,8 @@ impl ABGuiPlayer {
             return Self::evaluate_board(board);
         }
 
-        let mut moves = Rules::get_all_moves(board);
+        let mut mv_a = [None; 218];
+        let mut moves: Box<[&Move]> = Rules::get_all_moves(board, &mut mv_a).iter().map(|mv| -> &Move {mv.as_ref().unwrap()}).collect();
 
         if moves.is_empty() {
             if Rules::is_in_check(&board) {
@@ -60,7 +61,7 @@ impl ABGuiPlayer {
             .cmp(&Self::evaluate_move(board, mv2)).reverse());
 
         let mut value = f32::NEG_INFINITY;
-        for mv in moves {
+        for mv in moves.iter() {
             value = value.max(-1.0 * Self::alpha_beta(
                 &board.apply_move(&mv), depth - 1, -1.0 * beta, -1.0 * alpha));
             alpha = alpha.max(value);
@@ -91,11 +92,12 @@ impl ABGuiPlayer {
 
     fn pick_move(board: &Board, depth: u8) -> Move {
         let mut move_qualities: Vec<f32> = vec![];
-        let mut moves: Vec<Move> = Rules::get_all_moves(&board);
+        let mut mv_a = [None; 218];
+        let mut moves: Box<[&Move]> = Rules::get_all_moves(board, &mut mv_a).iter().map(|mv| -> &Move {mv.as_ref().unwrap()}).collect();
         moves.sort_unstable_by(|mv1, mv2| Self::evaluate_move(board, mv1)
             .cmp(&Self::evaluate_move(board, mv2)).reverse());
         let mut alpha = f32::NEG_INFINITY;
-        for mv in &moves {
+        for mv in moves.iter() {
             move_qualities.push(-1.0 * Self::alpha_beta(&board.apply_move(mv), depth, alpha, f32::INFINITY));
             alpha = alpha.max(move_qualities[move_qualities.len() - 1]);
         }
@@ -113,7 +115,7 @@ impl ABGuiPlayer {
         let move_sel: usize = max_move.0[rng.gen_range(0..max_move.0.len())];
 
         //println!("AI spent {:.2?} thinking", turn_start.elapsed());
-        moves[move_sel]
+        moves[move_sel].clone()
     }
 }
 
@@ -236,7 +238,8 @@ impl ABTransGuiPlayer {
             }
         }
 
-        let moves = Rules::get_all_moves(board);
+        let mut mv_a = [None; 218];
+        let moves = Rules::get_all_moves(board, &mut mv_a);
 
         if moves.is_empty() {
             if Rules::is_in_check(&board) {
@@ -249,7 +252,8 @@ impl ABTransGuiPlayer {
         }
 
         let mut future_boards: Vec<(Board, &Move, f32)> = vec![];
-        for mv in &moves {
+        for mv_opt in moves.iter() {
+            let mv = mv_opt.as_ref().unwrap();
             let fut_board = board.apply_move(mv);
             let eval;
             if depth > 1 {
@@ -314,10 +318,11 @@ impl ABTransGuiPlayer {
 
     fn pick_move(board: &Board, depth: u8, trans_table: Arc<RwLock<TranspositionTable>>) -> Move {
         let mut move_qualities: Vec<f32> = vec![];
-        let moves: Vec<Move> = Rules::get_all_moves(&board);
+        let mut mv_a = [None; 218];
+        let moves: Box<[&Move]> = Rules::get_all_moves(board, &mut mv_a).iter().map(|mv| -> &Move {mv.as_ref().unwrap()}).collect();
         
         let mut future_boards: Vec<(Board, &Move, f32)> = vec![];
-        for mv in &moves {
+        for mv in moves.iter() {
             let fut_board = board.apply_move(mv);
             let mut t_tab = trans_table.write().unwrap();
             let trans_entry = t_tab.get(fut_board.get_zobrist());

@@ -1,5 +1,7 @@
 use crate::engine::{board::Board, bitboard::BitBoard, piece::{PieceType, Piece, PieceColor}, chess_move::Move};
 
+use super::magic_bitboards::{MagicBoards, BlockerMasks};
+
 pub struct Rules;
 
 impl Rules {
@@ -8,7 +10,8 @@ impl Rules {
         if board.get_halfmove_clock() > 100 {
             return -2;
         }
-        let mvs = Rules::get_all_moves(board);
+        let mut mv_a = [None; 218];
+        let mvs = Rules::get_all_moves(board, &mut mv_a);
         if mvs.is_empty() {
             if Rules::is_in_check(board) {
                 return if board.get_player_turn() == PieceColor::White {1} else {-1};
@@ -25,11 +28,12 @@ impl Rules {
         !(cap_mask.board == 0xFFFFFFFFFFFFFFFF && push_mask.board == 0xFFFFFFFFFFFFFFFF)
     }
 
-    pub fn get_all_moves(board: &Board) -> Vec<Move> {
+    pub fn get_all_moves<'a>(board: &Board, mut moves_a: &'a mut [Option<Move>; 218]) -> Box<&'a [Option<Move>]> {
         let piece_index_start = if board.get_player_turn() == PieceColor::White {0u8} else {16u8};
         let opponent_attack_map = board.get_player_attack_map(!board.get_player_turn());
         let friendly_occupancy = board.get_player_occupancy_map(board.get_player_turn());
         let opponent_occupancy = board.get_player_occupancy_map(!board.get_player_turn());
+        let all_occupancy = friendly_occupancy | opponent_occupancy;
 
         let king_loc = board.get_piece_loc_by_index(piece_index_start);
         let (push_mask, cap_mask) = Rules::get_push_capture_masks(board, king_loc);
@@ -37,7 +41,7 @@ impl Rules {
 
         let pin_masks = Rules::get_pin_masks(board, friendly_occupancy, opponent_occupancy, king_loc);
 
-        let mut moves: Vec<Move> = vec![];
+        let mut move_ptr = 0;
         for p_ind in piece_index_start..(piece_index_start + 16) {
             
             let loc = board.get_piece_loc_by_index(p_ind);
@@ -50,54 +54,43 @@ impl Rules {
             match piece.get_piece_type() {
                 PieceType::King => {
                     let valid_moves = naive_am & !opponent_attack_map & !friendly_occupancy;
-                    moves.append(&mut Rules::build_moves_from_bitboard(valid_moves, p_ind, 8));
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
 
                     if push_mask.board == 0 && cap_mask.board == 0 {
                         // Double check, only king moves are valid
-                        return moves;
+                        return Box::new(&moves_a[0..move_ptr]);
                     }
                 },
                 PieceType::Queen => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    moves.append(&mut Rules::build_moves_from_bitboard(valid_moves, p_ind, 8));
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Bishop => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    moves.append(&mut Rules::build_moves_from_bitboard(valid_moves, p_ind, 8));
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Rook => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    moves.append(&mut Rules::build_moves_from_bitboard(valid_moves, p_ind, 8));
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Knight => {
                     let valid_moves = naive_am & !friendly_occupancy & push_or_cap & pin_masks[(p_ind - piece_index_start) as usize];
-                    moves.append(&mut Rules::build_moves_from_bitboard(valid_moves, p_ind, 8));
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
+                    move_ptr = Rules::build_moves_from_bitboard_non_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::Pawn => {
-                    let mut naive_push = BitBoard::new(0b1 << loc).shift(0, 1 - piece_index_start as i8 / 8);
+                    let mut naive_push = BitBoard::new(0b1 << (loc + 8 - piece_index_start));
                     let pawn_double_push_rank = (loc / 8 == 1 && board.get_player_turn() == PieceColor::White)
                         || (loc / 8 == 6 && board.get_player_turn() == PieceColor::Black);
-                    if (naive_push & !friendly_occupancy & !opponent_occupancy).board != 0 && pawn_double_push_rank {
-                        naive_push = naive_push | BitBoard::new(0b1 << loc).shift(0, 2 - piece_index_start as i8 / 4);
+                    if (naive_push & !all_occupancy).board != 0 && pawn_double_push_rank {
+                        naive_push = naive_push | BitBoard::new(0b1 << (loc + 16 - 2 * piece_index_start));
                     }
-                    //println!("Naive push board: {}", naive_push.get_string());
-                    //println!("Pin mask board: {}", pin_masks[(p_ind - piece_index_start) as usize].get_string());
-                    let valid_pushes = naive_push & !friendly_occupancy & !opponent_occupancy & push_mask & pin_masks[(p_ind - piece_index_start) as usize];
-                    //println!("Valid push board: {}", valid_pushes.get_string());
+                    let valid_pushes = naive_push & !all_occupancy & push_mask & pin_masks[(p_ind - piece_index_start) as usize];
                     let valid_captures = naive_am & opponent_occupancy & cap_mask & pin_masks[(p_ind - piece_index_start) as usize];
-                    //println!("Valid cap board: {}", valid_captures.get_string());
                     let valid_moves = valid_pushes | valid_captures;
-                    moves.append(&mut Rules::build_moves_from_bitboard(valid_moves, p_ind, if board.get_player_turn() == PieceColor::White {7} else {0}));
-                    //println!("{} at {} moves: {}", piece.get_string(), loc, valid_moves.get_string());
-                    // TODO: promotion
+                    move_ptr = Rules::build_moves_from_bitboard_pawn(valid_moves, p_ind, &mut moves_a, move_ptr);
                 },
                 PieceType::None => {
-                    panic!()
+                    continue;
                 }
             }
         }
@@ -107,13 +100,14 @@ impl Rules {
             if board.get_right_castle_rights() {
                 let castle_mask = if board.get_player_turn() == PieceColor::White
                     {BitBoard::new(0b1100000)} else {BitBoard::new(0b1100000 << (7*8))};
-                if (castle_mask & (friendly_occupancy | opponent_occupancy | opponent_attack_map)).board == 0 {
-                    moves.push(Move { moving_piece_index: piece_index_start,
+                if (castle_mask & (all_occupancy | opponent_attack_map)).board == 0 {
+                    moves_a[move_ptr] = Some(Move { moving_piece_index: piece_index_start,
                         to_loc_index: if board.get_player_turn() == PieceColor::White {6} else {62},
                         promote_to: PieceType::None,
                         is_passante: false,
                         is_left_castle: false,
                         is_right_castle: true });
+                    move_ptr += 1;
                     //println!("Can castle right");
                 }
             }
@@ -122,14 +116,15 @@ impl Rules {
                     {BitBoard::new(0b1110)} else {BitBoard::new(0b1110 << (7*8))};
                 let king_mask = if board.get_player_turn() == PieceColor::White
                     {BitBoard::new(0b1100)} else {BitBoard::new(0b1100 << (7*8))};
-                if (castle_mask & (friendly_occupancy | opponent_occupancy)).board == 0
+                if (castle_mask & (all_occupancy)).board == 0
                         && (king_mask & opponent_attack_map).board == 0 {
-                    moves.push(Move { moving_piece_index: piece_index_start,
+                    moves_a[move_ptr] = Some(Move { moving_piece_index: piece_index_start,
                         to_loc_index: if board.get_player_turn() == PieceColor::White {2} else {58},
                         promote_to: PieceType::None,
                         is_passante: false,
                         is_left_castle: true,
                         is_right_castle: false });
+                    move_ptr += 1;
                     //println!("Can castle left");
                 }
             }
@@ -148,7 +143,7 @@ impl Rules {
                 //println!("Push mask: {}", push_mask.get_string());
                 //println!("Capture mask: {}", cap_mask.get_string());
                 //println!("Passant capture: {}", BitBoard::new(0b1 << capture_piece_loc).get_string());
-                return moves;
+                return Box::new(&moves_a[0..move_ptr]);
             }
 
             let left_passantable_loc = if capture_piece_loc % 8 > 0 {capture_piece_loc - 1} else {64};
@@ -161,13 +156,14 @@ impl Rules {
                     let would_discover_check = Rules::would_passante_discover_check(board, capture_piece_loc, left_passantable_loc, king_loc);
                     let valid_move = passante_mask & pin_masks[(left_ind - piece_index_start) as usize];
                     if !would_discover_check && valid_move.board != 0 {
-                        moves.push(Move {
+                        moves_a[move_ptr] = Some(Move {
                             moving_piece_index: left_ind,
                             to_loc_index: passantable,
                             promote_to: PieceType::None,
                             is_passante: true,
                             is_left_castle: false,
                             is_right_castle: false });
+                        move_ptr += 1;
                         //println!("{} at {} can en passante to {}", left_passantable_piece.get_string(), left_passantable_loc, passantable);
                     } else {
                         //println!("Can't passante due to discovered check or existing pin");
@@ -181,13 +177,14 @@ impl Rules {
                     let would_discover_check = Rules::would_passante_discover_check(board, capture_piece_loc, right_passantable_loc, king_loc);
                     let valid_move = passante_mask & pin_masks[(right_ind - piece_index_start) as usize];
                     if !would_discover_check && valid_move.board != 0 {
-                        moves.push(Move {
+                        moves_a[move_ptr] = Some(Move {
                             moving_piece_index: right_ind,
                             to_loc_index: passantable,
                             promote_to: PieceType::None,
                             is_passante: true,
                             is_left_castle: false,
                             is_right_castle: false });
+                        move_ptr += 1;
                         //println!("{} at {} can en passante to {}", right_passantable_piece.get_string(), right_passantable_loc, passantable);
                     } else {
                         //println!("Can't passante due to discovered check or existing pin");
@@ -196,16 +193,35 @@ impl Rules {
             }
         }
 
-        moves
+        return Box::new(&moves_a[0..move_ptr]);
     }
 
-    fn build_moves_from_bitboard(mut valid_move_tos: BitBoard, moving_piece_index: u8, promotion_rank: u8) -> Vec<Move> {
-        let mut moves: Vec<Move> = vec![];
+    fn build_moves_from_bitboard_non_pawn(mut valid_move_tos: BitBoard, moving_piece_index: u8,
+            moves: &mut [Option<Move>; 218], mut move_ptr: usize) -> usize {
         while valid_move_tos.board != 0 {
             let move_to_loc = valid_move_tos.board.trailing_zeros() as u8;
             valid_move_tos = valid_move_tos & BitBoard::new(!(0b1 << move_to_loc));
-            if move_to_loc / 8 == promotion_rank {
-                moves.push(Move {
+            moves[move_ptr] = Some(Move {
+                moving_piece_index,
+                promote_to: PieceType::None,
+                to_loc_index: move_to_loc,
+                is_passante: false,
+                is_left_castle: false,
+                is_right_castle: false,
+            });
+            move_ptr += 1;
+        }
+        move_ptr
+    }
+
+    fn build_moves_from_bitboard_pawn(mut valid_move_tos: BitBoard, moving_piece_index: u8,
+            moves: &mut [Option<Move>; 218], mut move_ptr: usize) -> usize {
+        while valid_move_tos.board != 0 {
+            let move_to_loc = valid_move_tos.board.trailing_zeros() as u8;
+            valid_move_tos = valid_move_tos & BitBoard::new(!(0b1 << move_to_loc));
+            let move_to_rank = move_to_loc / 8;
+            if move_to_rank == 0 || move_to_rank == 7 {
+                moves[move_ptr] = Some(Move {
                     moving_piece_index,
                     promote_to: PieceType::Queen,
                     to_loc_index: move_to_loc,
@@ -213,7 +229,8 @@ impl Rules {
                     is_left_castle: false,
                     is_right_castle: false,
                 });
-                moves.push(Move {
+                move_ptr += 1;
+                moves[move_ptr] = Some(Move {
                     moving_piece_index,
                     promote_to: PieceType::Rook,
                     to_loc_index: move_to_loc,
@@ -221,7 +238,8 @@ impl Rules {
                     is_left_castle: false,
                     is_right_castle: false,
                 });
-                moves.push(Move {
+                move_ptr += 1;
+                moves[move_ptr] = Some(Move {
                     moving_piece_index,
                     promote_to: PieceType::Bishop,
                     to_loc_index: move_to_loc,
@@ -229,7 +247,8 @@ impl Rules {
                     is_left_castle: false,
                     is_right_castle: false,
                 });
-                moves.push(Move {
+                move_ptr += 1;
+                moves[move_ptr] = Some(Move {
                     moving_piece_index,
                     promote_to: PieceType::Knight,
                     to_loc_index: move_to_loc,
@@ -237,8 +256,9 @@ impl Rules {
                     is_left_castle: false,
                     is_right_castle: false,
                 });
+                move_ptr += 1;
             } else {
-                moves.push(Move {
+                moves[move_ptr] = Some(Move {
                     moving_piece_index,
                     promote_to: PieceType::None,
                     to_loc_index: move_to_loc,
@@ -246,9 +266,10 @@ impl Rules {
                     is_left_castle: false,
                     is_right_castle: false,
                 });
+                move_ptr += 1;
             }
         }
-        moves
+        move_ptr
     }
 
     fn would_passante_discover_check(board: &Board, pawn1_loc: u8, pawn2_loc: u8, king_loc: u8) -> bool {
@@ -267,10 +288,11 @@ impl Rules {
                 continue;
             }
             let hit_piece = board.get_piece_at_index(ray_loc);
-            if hit_piece.get_piece_type() == PieceType::None {
+            let hit_type = hit_piece.get_piece_type();
+            if hit_type == PieceType::None {
                 continue;
             }
-            if (hit_piece.get_piece_type() == PieceType::Rook || hit_piece.get_piece_type() == PieceType::Queen)
+            if (hit_type == PieceType::Rook || hit_type == PieceType::Queen)
                     && hit_piece.get_color() != board.get_player_turn() {
                 return true;
             }
@@ -365,75 +387,34 @@ impl Rules {
         pin_masks
     }
 
-    pub fn generate_attack_bitboard(board: &Board, piece: Piece, loc: u8) -> BitBoard {
+    // Note that occupancy map should not contains the king of the opposite color as piece
+    pub fn generate_attack_bitboard(piece: Piece, loc: u8, occupancy: BitBoard, masks: &BlockerMasks, m_boards: &MagicBoards) -> BitBoard {
         match piece.get_piece_type() {
             PieceType::King => {
-                let king_attack_pattern = BitBoard::new(0b00000000_00000000_00011100_00010100_00011100_00000000_00000000_00000000);
-                return king_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 4);
+                return MagicBoards::get_king_attacks(loc, m_boards);
             },
             PieceType::Queen => {
-                let eq_rook = Piece::get_none().set_piece_type(PieceType::Rook).set_color(piece.get_color());
-                let eq_bish = Piece::get_none().set_piece_type(PieceType::Bishop).set_color(piece.get_color());
-                return Rules::generate_attack_bitboard(board, eq_bish, loc)
-                    | Rules::generate_attack_bitboard(board, eq_rook, loc);
+                return MagicBoards::get_bishop_attacks(loc, occupancy, masks, m_boards)
+                    | MagicBoards::get_rook_attacks(loc, occupancy, masks, m_boards);
             },
             PieceType::Bishop => {
-                let mut bishop_attacks = BitBoard::new(0);
-                for dir in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
-                    for i in 1..8 {
-                        let attack_pos = ((loc as i8) % 8 + i * dir.0, (loc as i8) / 8 + i * dir.1);
-                        if attack_pos.0 < 0 || attack_pos.0 > 7 || attack_pos.1 < 0 || attack_pos.1 > 7 {
-                            break;
-                        }
-                        let attack_index = (attack_pos.1 * 8 + attack_pos.0) as u8;
-                        bishop_attacks = BitBoard { board: bishop_attacks.board | (0b1 << attack_index)};
-                        let targeted_piece = board.get_piece_at_index(attack_index);
-                        if !(targeted_piece.is_none() ||
-                                (targeted_piece.get_piece_type() == PieceType::King)
-                                && targeted_piece.get_color() != piece.get_color()) {
-                            break;
-                        }
-                    }
-                }
-                return bishop_attacks;
+                return MagicBoards::get_bishop_attacks(loc, occupancy, masks, m_boards);
             },
             PieceType::Rook => {
-                let mut rook_attacks = BitBoard::new(0);
-                for dir in [(-1, 0), (0, -1), (1, 0), (0, 1)] {
-                    for i in 1..8 {
-                        let attack_pos = ((loc as i8) % 8 + i * dir.0, (loc as i8) / 8 + i * dir.1);
-                        if attack_pos.0 < 0 || attack_pos.0 > 7 || attack_pos.1 < 0 || attack_pos.1 > 7 {
-                            break;
-                        }
-                        let attack_index = (attack_pos.1 * 8 + attack_pos.0) as u8;
-                        rook_attacks = BitBoard { board: rook_attacks.board | (0b1 << attack_index)};
-                        let targeted_piece = board.get_piece_at_index(attack_index);
-                        if !(targeted_piece.is_none() ||
-                                (targeted_piece.get_piece_type() == PieceType::King)
-                                && targeted_piece.get_color() != piece.get_color()) {
-                            break;
-                        }
-                    }
-                }
-                return rook_attacks;
+                return MagicBoards::get_rook_attacks(loc, occupancy, masks, m_boards);
             },
             PieceType::Knight => {
-                let knight_attack_pattern = BitBoard::new(0b00000000_00010100_00100010_00000000_00100010_00010100_00000000_00000000);
-                return knight_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 4);
+                return MagicBoards::get_knight_attacks(loc, m_boards);
             },
             PieceType::Pawn => {
-                let pawn_attack_pattern = BitBoard::new(0b00000000_00000000_00010100_00000000_00000000_00000000_00000000_00000000);
-                match piece.get_color() {
-                    PieceColor::White => {
-                        return pawn_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 4);
-                    },
-                    PieceColor::Black => {
-                        return pawn_attack_pattern.shift((loc % 8) as i8 - 3, (loc / 8) as i8 - 6);
-                    }
+                if piece.get_color() == PieceColor::White {
+                    return MagicBoards::get_white_pawn_attacks(loc, m_boards);
+                } else {
+                    return MagicBoards::get_black_pawn_attacks(loc, m_boards);
                 }
             },
-            _ => {
-                panic!()
+            PieceType::None => {
+                return BitBoard::new(0);
             }
         }
     }

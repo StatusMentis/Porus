@@ -4,7 +4,7 @@ mod ai;
 mod engine;
 
 use ai::{iterative_deepening::IterDeepNegamaxPlayer, eval::eval_board};
-use engine::piece::PieceColor;
+use engine::{piece::PieceColor, magic_bitboards::MagicBoards};
 
 #[allow(unused_imports)]
 use crate::ai::{guiplayer::GuiPlayer, negamax::ABGuiPlayer};
@@ -39,6 +39,7 @@ struct UCIReplThread {
 
 impl UCIReplThread {
     pub fn new(player: Box<dyn GuiPlayer + Send>, cmd_rx: mpsc::Receiver<String>) -> Self {
+        let _ = MagicBoards::get_magic_boards();
         UCIReplThread { board: Board::starting_pos(), player, cmd_rx, command_queue: VecDeque::new() }
     }
 

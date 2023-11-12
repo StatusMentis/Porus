@@ -5,3 +5,4 @@ pub mod piece;
 pub mod rules;
 pub mod bitboard;
 pub mod transposition;
+pub mod magic_bitboards;
