@@ -1,6 +1,6 @@
 use std::{thread::{JoinHandle, self}, sync::{Arc, RwLock, mpsc::{Sender, Receiver, self}}, time::Instant};
 
-use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, rules::Rules, piece::{PieceType, Piece}};
+use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry}, board::Board, rules::Rules, piece::{PieceType, Piece}, board_serdes::BoardSerDes};
 
 use super::guiplayer::GuiPlayer;
 
@@ -91,11 +91,6 @@ impl IterDeepNegamaxPlayer {
         }
 
 
-        // If depth is reached or game is over, return board value directly
-        if depth == 0 {
-            return (None, self.quiesce(board, alpha, beta, u8::MAX), stop_rx.try_recv().is_ok());
-            //return (None, (self.eval_fn)(board), stop_rx.try_recv().is_ok());
-        }
         let mut mv_a = [None; 218];
         let moves = Rules::get_all_moves(board, &mut mv_a);
         if moves.is_empty() {
@@ -106,6 +101,12 @@ impl IterDeepNegamaxPlayer {
         }
         if board.get_halfmove_clock() > 100 {
             return (None, 0.0, false);
+        }
+        // If depth is reached or game is over, return board value directly
+        if depth == 0 {
+            let (eval, stopped) = self.quiesce(board, alpha, beta, u8::MAX, stop_rx);
+            return (None, eval, stopped);
+            //return (None, (self.eval_fn)(board), stop_rx.try_recv().is_ok());
         }
 
 
@@ -200,16 +201,33 @@ impl IterDeepNegamaxPlayer {
         (Some(best_mv.clone()), value, false)
     }
 
-    fn quiesce(&self, board: &Board, mut alpha: f32, beta: f32, depth: u8) -> f32 {
+    fn quiesce(&self, board: &Board, mut alpha: f32, beta: f32, depth: u8, stop_rx: &mut Receiver<bool>) -> (f32, bool) {
+
+        //let mut mate_pos = false;
+        //if board.to_fen().eq("1r4k1/p4p2/6p1/1p3p1p/3P4/1P1K2P1/P2qrPBP/R6R w - - 3 31") {
+        //    println!("Quiescing mate pos");
+        //    mate_pos = true;
+        //}
+
         let stand_pat = (self.eval_fn)(board);
         if stand_pat >= beta {
-            return beta;
+            //if mate_pos {
+            //    println!("Returning stand pat cutoff with beta {} and stand pat {}", beta, stand_pat);
+            //}
+            return (beta, false);
         }
         alpha = alpha.max(stand_pat);
 
         // TODO: Special move gen for capture/promotion moves
         let mut mv_a = [None; 218];
         let mvs = Rules::get_all_moves(board, &mut mv_a);
+        if mvs.is_empty() {
+            if Rules::is_in_check(&board) {
+                return (f32::NEG_INFINITY, false);
+            }
+            return (0.0, false);
+        }
+
         let mut captures: Box<[(&Move, f32)]> = mvs.iter().filter(|mv_opt| -> bool {
             let mv = mv_opt.as_ref().unwrap();
             let is_promoting = mv.promote_to != PieceType::None;
@@ -249,14 +267,18 @@ impl IterDeepNegamaxPlayer {
             captures.swap(i, best_ind);
 
             let b_next = board.apply_move(captures[i].0);
-            let val = -1.0 * self.quiesce(&b_next, -1.0 * beta, -1.0 * alpha, depth - 1);
+            let (val, stopped) = self.quiesce(&b_next, -1.0 * beta, -1.0 * alpha, depth - 1, stop_rx);
 
-            if val >= beta {
-                return beta
+            if stopped {
+                return (stand_pat, true);
             }
-            alpha = alpha.max(val);
+
+            if -1.0 * val >= beta {
+                return (beta, false);
+            }
+            alpha = alpha.max(-1.0 * val);
         }
-        alpha
+        (alpha, stop_rx.try_recv().is_ok())
     }
 
     fn evaluate_move(board: &Board, mv: &Move) -> f32 {
@@ -500,6 +522,15 @@ mod iter_deep_test {
 
         let mv = p.get_move(&b).0.unwrap();
         assert_eq!(mv.to_uci(&b), "e5c6");
+    }
+
+    #[test]
+    fn apparent_blunder_test() {
+        let b = Board::from_fen("1r2r1k1/p4p2/6p1/1p3p1p/3b4/qPn1P1P1/P1K2PBP/R6R w - - 0 28".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(6), eval_board);
+
+        let mv = p.get_move(&b).0.unwrap();
+        println!("{}", mv.to_uci(&b));
     }
 
     #[ignore]
