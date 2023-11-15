@@ -423,6 +423,14 @@ impl Board {
         self.player_turn = !self.player_turn;
         self.zobrist_key ^= ZobristHasher::get_black_turn_key(hasher);
     }
+
+    pub fn pass_turn(&self) -> Self {
+        let mut next_board = self.clone();
+        let zobrist_hasher = ZobristHasher::get_hasher();
+        next_board.update_clocks(PieceType::None, 33);
+        next_board.update_turn(zobrist_hasher);
+        next_board
+    }
 }
 
 impl Clone for Board {

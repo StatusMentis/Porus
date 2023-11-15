@@ -164,8 +164,8 @@ pub fn eval_board(board: &Board) -> f32 {
     //println!("Phase: {}, King eval: {}", board.get_fruit_phase(), white_king_eval);
 
     // Assemble linear combination for player
-    let white_eval =    0.65 * white_mat_eval +
-                        0.33 * white_pos_eval +
+    let white_eval =    0.60 * white_mat_eval +
+                        0.38 * white_pos_eval +
                         0.02 * white_control;
 
     if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
@@ -177,11 +177,11 @@ mod eval_test {
 
     #[test]
     fn eval_sign_test() {
-        let b = Board::from_fen("rnb3k1/1ppp2p1/4p2p/3n4/6P1/P1Prq1NQ/2P4P/RNK4R w - - 38 41".to_string());
+        let b = Board::from_fen("r1b2rk1/1p1pnppp/n3p3/6N1/4P3/2BB4/P1P2PPP/R3K2R w KQ - 0 15".to_string());
         println!("{}", eval_board(&b));
 
-        let b_reset_halfmove = Board::from_fen("rnb3k1/1ppp2p1/1q2p2p/3n4/6P1/P1r3NQ/2P4P/RNK4R w - - 0 41".to_string());
-        println!("{}", eval_board(&b_reset_halfmove));
+        let b_response = Board::from_fen("r1b2r2/1p1pnpkp/n3p3/6N1/4P3/3B4/P1P2PPP/R3K2R w KQ - 0 16".to_string());
+        println!("{}", eval_board(&b_response));
     }
 
     #[test]

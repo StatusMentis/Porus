@@ -13,6 +13,9 @@ rand_chacha = "0.3.1"
 inherits = "release"
 debug = true
 
+[profile.test]
+opt-level = 3
+
 [[bin]]
 name = "gui"
 path = "src/gui.rs"
