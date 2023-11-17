@@ -28,7 +28,7 @@ pub fn compare_ai_vs() {
     let timer = Instant::now();
     let mut tot_moves = 0;
 
-    let n_games = 100;
+    let n_games = 50;
     for _ in 0..n_games {
         let (mut outcome, tot_turns, flip_color) = run_game_vs();
         if flip_color {

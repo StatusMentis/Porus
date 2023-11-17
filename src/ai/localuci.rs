@@ -20,7 +20,9 @@ impl LocalUciPlayer {
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let _ = child_player.stdin.as_mut().unwrap().write_all(("uci\n").as_bytes());
         sleep(Duration::from_millis(50));
-        let _ = child_player.stdin.as_mut().unwrap().write_all(("setoption name Skill Level value 2\n").as_bytes());
+        let _ = child_player.stdin.as_mut().unwrap().write_all(("setoption name UCI_Elo value 1900\n").as_bytes());
+        sleep(Duration::from_millis(50));
+        let _ = child_player.stdin.as_mut().unwrap().write_all(("setoption name UCI_LimitStrength value true\n").as_bytes());
         LocalUciPlayer {
             child_player_process: Some(child_player),
             moves_from_start: vec![],

@@ -1,18 +1,20 @@
 use std::{thread::{JoinHandle, self}, sync::{Arc, RwLock, mpsc::{Sender, Receiver, self}}, time::Instant};
 
 use crate::engine::{chess_move::Move, transposition::{TranspositionTable, ValueFlag, TranspositionEntry},
-    board::Board, rules::Rules, piece::{PieceType, Piece, PieceColor}};
+    board::Board, rules::Rules, piece::{PieceType, Piece, PieceColor}, board_serdes::BoardSerDes};
 
 use super::guiplayer::GuiPlayer;
 
 pub struct IterDeepNegamaxPlayer {
     remaining_time: u32,
-    compute_thread_handle: Option<JoinHandle<Move>>,
+    compute_thread_handle: Option<JoinHandle<(Move, f32, u8, u8, usize)>>,
     trans_table: Arc<RwLock<TranspositionTable>>,
     search_stop_tx: Option<Sender<bool>>,
     move_timer: Instant,
     force_depth: Option<u8>,
     eval_fn: fn(&Board) -> f32,
+
+    nodes_this_turn: usize,
 }
 
 impl IterDeepNegamaxPlayer {
@@ -26,6 +28,7 @@ impl IterDeepNegamaxPlayer {
             move_timer: Instant::now(),
             force_depth,
             eval_fn,
+            nodes_this_turn: 0,
         }
     }
 
@@ -38,6 +41,7 @@ impl IterDeepNegamaxPlayer {
             move_timer: self.move_timer.clone(),
             force_depth: self.force_depth,
             eval_fn: self.eval_fn.clone(),
+            nodes_this_turn: 0,
         }
     }
 
@@ -50,7 +54,8 @@ impl IterDeepNegamaxPlayer {
     }
 
     fn negamax(&mut self, board: &Board, depth: u8, mut alpha: f32, mut beta: f32,
-            stop_rx: &mut Receiver<bool>, root: bool, prev_nulled: bool, ever_nulled: bool) -> (Option<Move>, f32, bool) {
+            stop_rx: &mut Receiver<bool>, root: bool, prev_nulled: bool, ever_nulled: bool, is_pv: bool) -> (Option<Move>, f32, bool) {
+        self.nodes_this_turn += 1;
         let original_alpha = alpha.clone();
 
         // Search for eval of greater depth, then either assign value if exact,
@@ -100,7 +105,7 @@ impl IterDeepNegamaxPlayer {
                 return (None, eval, stopped);
             }
             // Quiescent search doesn't consider checks, so try to extend before entering it
-            return self.negamax(board, 1, alpha, beta, stop_rx, false, prev_nulled, ever_nulled)
+            return self.negamax(board, 1, alpha, beta, stop_rx, false, prev_nulled, ever_nulled, is_pv)
         }
 
         let mut mv_a = [None; 218];
@@ -118,7 +123,7 @@ impl IterDeepNegamaxPlayer {
         
         // Try null move
         let player_mat = if board.get_player_turn() == PieceColor::White {board.get_white_material()} else {board.get_black_material()};
-        if !is_in_check && !prev_nulled && player_mat > 7.0 && depth > 3 {
+        if !is_in_check && !prev_nulled && !is_pv && player_mat > 7.0 && depth > 3 {
             let r = if depth >= 6 {3} else {2};
             {
                 let mut t_tab = self.trans_table.write().unwrap();
@@ -126,7 +131,7 @@ impl IterDeepNegamaxPlayer {
             }
 
             let pass_board = board.pass_turn();
-            let (_, eval, stopped) = self.negamax(&pass_board, depth - 1 - r, -1.0 * beta, -1.0 * beta + 0.001, stop_rx, false, true, true);
+            let (_, eval, stopped) = self.negamax(&pass_board, depth - 1 - r, -1.0 * beta, -1.0 * beta + 0.0001, stop_rx, false, true, true, is_pv);
 
             {
                 let mut t_tab = self.trans_table.write().unwrap();
@@ -156,7 +161,7 @@ impl IterDeepNegamaxPlayer {
                 let mut t_tab = self.trans_table.write().unwrap();
                 let trans_entry = t_tab.get(fut_board.get_zobrist());
                 if trans_entry.is_none() {
-                    eval = (self.eval_fn)(&fut_board) + 10.0;
+                    eval = (self.eval_fn)(&fut_board);
                 } else {
                     eval = trans_entry.unwrap().eval;
                 }
@@ -184,11 +189,30 @@ impl IterDeepNegamaxPlayer {
                 }
             }
             future_boards.swap(i, best_ind);
-
             let future_board = &future_boards[i];
-            let (_, mut new_val, stopped) = self.negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha,
-                stop_rx, false, i == 0 /* Prevent null move checks on PV line */, ever_nulled);
-            new_val *= -1.0;
+
+
+            // Late move reduction attempt
+            let mut new_val;
+            let mut stopped = false;
+            let is_capture = board.get_piece_at_index(future_board.1.to_loc_index).get_piece_type() != PieceType::None;
+            if i > 3 && !is_pv && !is_capture && future_board.1.promote_to != PieceType::Queen && !is_in_check && depth >= 3 {
+                let r = if i <= 6 {1} else {2};
+                // Narrow window exploration search near alpha
+                (_, new_val, stopped) = self.negamax(&future_board.0, depth - 1 - r, -1.0 * alpha - 0.0001, -1.0 * alpha,
+                    stop_rx, false, false, ever_nulled, i > 0);
+                new_val *= -1.0;
+            } else {
+                new_val = alpha + 1.0;
+            }
+
+            if new_val >= alpha && !stopped {
+                (_, new_val, stopped) = self.negamax(&future_board.0, depth - 1, -1.0 * beta, -1.0 * alpha,
+                    stop_rx, false, i == 0 /* Prevent null move checks on PV line */, ever_nulled, i > 0);
+                new_val *= -1.0;
+            } else if new_val < alpha && !stopped {
+                continue;
+            }
 
             // Downstream results are incomplete. Cannot finish move update if stopped
             if stopped {
@@ -239,7 +263,9 @@ impl IterDeepNegamaxPlayer {
         (Some(best_mv.clone()), value, false)
     }
 
-    fn quiesce(&self, board: &Board, mut alpha: f32, beta: f32, depth: u8, stop_rx: &mut Receiver<bool>) -> (f32, bool) {
+    fn quiesce(&mut self, board: &Board, mut alpha: f32, beta: f32, depth: u8, stop_rx: &mut Receiver<bool>) -> (f32, bool) {
+        self.nodes_this_turn += 1;
+
         let stand_pat = (self.eval_fn)(board);
         if stand_pat >= beta {
             return (stand_pat, false);
@@ -317,16 +343,24 @@ impl IterDeepNegamaxPlayer {
     }
 
 
-    fn iteratively_deepen(&mut self, board: &Board, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> Move {
+    fn iteratively_deepen(&mut self, board: &Board, mut stop_rx: Receiver<bool>, force_depth: Option<u8>) -> (Move, f32, u8, u8, usize) {
         let mut best_mv_val: (Option<Move>, f32) = (None, f32::NEG_INFINITY);
+        // Used mainly for info on moves to mate
+        let mut sel_depth = 1;
         for search_depth in 1..100 {
-            let (mv, val, stopped) = self.negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, &mut stop_rx, true, true, false);
+            let (mv, val, stopped) = self.negamax(board, search_depth, f32::NEG_INFINITY, f32::INFINITY, &mut stop_rx, true, false, false, true);
+            if val.is_finite() {
+                sel_depth += 1;
+            }
+            if board.to_fen().eq("R7/5pk1/1r2pnpp/1P1p4/7P/4PB2/2P2PP1/6K1 w - - 2 27") && mv.is_some() {
+                println!("Depth: {}, eval: {}, move: {}", search_depth, val, mv.as_ref().unwrap().to_uci(board));
+            }
             if stopped {
                 //println!("Stopped during search depth of {}", search_depth);
                 if mv.is_some() && val > best_mv_val.1 {
-                    return mv.unwrap();
+                    return (mv.unwrap(), val, search_depth, sel_depth, self.nodes_this_turn);
                 } else {
-                    return best_mv_val.0.unwrap();
+                    return (best_mv_val.0.unwrap(), best_mv_val.1, search_depth, sel_depth, self.nodes_this_turn);
                 }
             }
             best_mv_val = (mv, val);
@@ -342,7 +376,7 @@ impl IterDeepNegamaxPlayer {
                 }
             }
         }
-        best_mv_val.0.unwrap()
+        (best_mv_val.0.unwrap(), best_mv_val.1, 100, sel_depth, self.nodes_this_turn)
     }
 }
 
@@ -380,7 +414,15 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
             //println!("Transposition table hit/replace/fail rates: {:.4}, {:.4}, {:.4}", t_tab.get_hitrate(), t_tab.get_replacerate(), t_tab.get_insert_failrate());
             t_tab.clear_stats();
 
-            let mv = res_thread.unwrap().join().unwrap();
+            let (mv, eval, depth, sel_depth, nodes) = res_thread.unwrap().join().unwrap();
+            if eval.is_finite() {
+                println!("info depth {} score cp {} nodes {} nps {}", depth, (eval * 103.0 * 100.0).round() as i32,
+                    nodes, (nodes as f32 / self.move_timer.elapsed().as_secs_f32()).round());
+            } else {
+                let mate_in = if eval.is_sign_positive() {sel_depth as i16} else {-1 * sel_depth as i16};
+                println!("info depth {} score mate {} nodes {} nps {}", depth, mate_in, nodes,
+                    nodes as f32 / (self.move_timer.elapsed().as_secs_f32()));
+            }
 
             return (Some(mv), [false; 64])
         }
@@ -443,6 +485,8 @@ impl GuiPlayer for IterDeepNegamaxPlayer {
 
 #[cfg(test)]
 mod iter_deep_test {
+    use std::time::Instant;
+
     use crate::{engine::{board::Board, board_serdes::BoardSerDes, chess_move::Move}, ai::{guiplayer::GuiPlayer, eval::eval_board}};
 
     use super::IterDeepNegamaxPlayer;
@@ -553,8 +597,8 @@ mod iter_deep_test {
     #[ignore]
     #[test]
     fn apparent_blunder_test() {
-        let b = Board::from_fen("r1bq1r2/1pN1kpQp/p1n1p1p1/3p2b1/8/3B4/PPP2PPP/R4RK1 w - - 0 23".to_string());
-        let mut p = IterDeepNegamaxPlayer::new(Some(10), eval_board);
+        let b = Board::from_fen("R7/5pk1/1r2pnpp/1P1p4/7P/4PB2/2P2PP1/6K1 w - - 2 27".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(Some(12), eval_board);
         p.set_player_time(120000);
 
         let mv = p.get_move(&b).0.unwrap();
@@ -657,6 +701,34 @@ mod iter_deep_test {
             }
             println!("Searching move {}", i);
             let mv = p.get_move(&b).0.unwrap();
+            if i == mv_list.len() - 1 {
+                println!("Game: {}, now: {}", mv_list[i], mv.to_uci(&b));
+            }
+            p.update_game_history(b.get_zobrist());
+            b = b.apply_move(&Move::from_uci(actual_mv.to_string(), &b));
+        }
+    }
+
+    #[ignore]
+    #[test]
+    fn sf1900_rook_blunder() {
+        let mv_list = vec!["e1g1", "h7h6", "d6c8", "f8c8", "c5b6", "e7b7", "a1a7", "c8b8", "a7b7", "b8b7", "b4b5", "g7g6", "f1a1", "b7b8", "h2h4", "b8b6", "a1a8", "g8g7", "a8f8"];
+
+        let mut b = Board::from_fen("2b2rk1/4qppp/1p1Npn2/2Pp4/1P6/4PB2/2P2PPP/Q3K2R w K - 0 18".to_string());
+        let mut p = IterDeepNegamaxPlayer::new(None, eval_board);
+        p.set_player_time(69814);
+
+        for i in 0..mv_list.len() {
+            let actual_mv = mv_list[i];
+            if i % 2 == 1 {
+                p.update_game_history(b.get_zobrist());
+                b = b.apply_move(&Move::from_uci(actual_mv.to_string(), &b));
+                continue;
+            }
+            println!("Searching move {}", i);
+            let move_time = Instant::now();
+            let mv = p.get_move(&b).0.unwrap();
+            p.set_player_time(p.remaining_time - move_time.elapsed().as_millis() as u32);
             if i == mv_list.len() - 1 {
                 println!("Game: {}, now: {}", mv_list[i], mv.to_uci(&b));
             }
