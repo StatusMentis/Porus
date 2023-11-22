@@ -1,4 +1,4 @@
-use crate::engine::{board::Board, piece::PieceColor};
+use crate::engine::{board::Board, piece::PieceColor, bitboard::BitBoard};
 
 
 const NONE_EARLY: [i32; 64] = [0; 64];
@@ -128,6 +128,8 @@ const KING_LATE: [i32; 64] = [
 const PST_EARLY: [[i32; 64]; 7] = [NONE_EARLY, KING_EARLY, QUEEN_EARLY, BISHOP_EARLY, ROOK_EARLY, KNIGHT_EARLY, PAWN_EARLY];
 const PST_LATE: [[i32; 64]; 7] = [NONE_LATE, KING_LATE, QUEEN_LATE, BISHOP_LATE, ROOK_LATE, KNIGHT_LATE, PAWN_LATE];
 
+const KING_ATTACK_WEIGHTS: [i32; 8] = [0, 10, 50, 75, 88, 94, 97, 99];
+
 #[allow(dead_code)]
 pub fn simple_mat_eval(board: &Board) -> f32 {
     // Material eval
@@ -145,7 +147,7 @@ pub fn eval_board(board: &Board) -> f32 {
     let white_control = (board.get_player_attack_map(PieceColor::White).count_ones() as f32 -
                         board.get_player_attack_map(PieceColor::Black).count_ones() as f32) / 64.0;
 
-    // King position eval
+    // Piece square table eval
     let mut white_black_pos_eval_early = [0.0, 0.0];
     let mut white_black_pos_eval_late = [0.0, 0.0];
     for i in 0..64 {
@@ -161,12 +163,46 @@ pub fn eval_board(board: &Board) -> f32 {
 
     let white_pos_eval = (white_pos_eval_late * board.get_fruit_phase().max(0.0) +
                     white_pos_eval_early * (24.0 - board.get_fruit_phase().max(0.0))) / 24.0;
-    //println!("Phase: {}, King eval: {}", board.get_fruit_phase(), white_king_eval);
+    
+    // King attack zone eval
+    let white_zone = board.get_attack_map_by_index(0) | BitBoard::new(0b1 << board.get_piece_loc_by_index(0));
+    let black_zone = board.get_attack_map_by_index(16) | BitBoard::new(0b1 << board.get_piece_loc_by_index(16));
+    let white_zone_size = white_zone.board.count_ones();
+    let black_zone_size = black_zone.board.count_ones();
+    let mut white_weakness = 0.0;
+    let mut white_num_attackers = 0;
+    let mut black_weakness = 0.0;
+    let mut black_num_attackers = 0;
+    for i in 1..16 {
+        let black_overlap_sqaures = board.get_attack_map_by_index(i) & black_zone;
+        let white_overlap_squares = board.get_attack_map_by_index(i + 16) & white_zone;
+
+        let black_attacker_loc = board.get_piece_loc_by_index(i);
+        let white_attacker_loc = board.get_piece_loc_by_index(i + 16);
+
+        let black_attacker_value = if black_attacker_loc == 64 {0.0} else {(board.get_piece_at_index(black_attacker_loc).get_piece_val() - 1.0).floor()};
+        let white_attacker_value = if white_attacker_loc == 64 {0.0} else {(board.get_piece_at_index(white_attacker_loc).get_piece_val() - 1.0).floor()};
+        let black_attacker_weakness = black_overlap_sqaures.board.count_ones() as f32 * black_attacker_value * 9.0 / black_zone_size as f32;
+        let white_attacker_weakness = white_overlap_squares.board.count_ones() as f32 * white_attacker_value * 9.0 / white_zone_size as f32;
+        if black_attacker_weakness > 0.0 {
+            black_num_attackers += 1;
+            black_weakness += black_attacker_weakness;
+        }
+        if white_attacker_weakness > 0.0 {
+            white_num_attackers += 1;
+            white_weakness += white_attacker_weakness;
+        }
+    }
+    let white_king_attack_eval = black_weakness * KING_ATTACK_WEIGHTS[(black_num_attackers).min(7)] as f32 / 20000.0 -
+                                white_weakness * KING_ATTACK_WEIGHTS[(white_num_attackers).min(7)] as f32 / 20000.0;
+    //println!("{}", white_num_attackers);
+    //println!("{}", white_king_attack_eval);
 
     // Assemble linear combination for player
-    let white_eval =    0.60 * white_mat_eval +
-                        0.38 * white_pos_eval +
-                        0.02 * white_control;
+    let white_eval =    0.55 * white_mat_eval +
+                        0.41 * white_pos_eval +
+                        0.02 * white_control +
+                        0.02 * white_king_attack_eval;
 
     if board.get_player_turn() != PieceColor::White {-1.0 * white_eval} else {white_eval}
 }
@@ -188,5 +224,24 @@ mod eval_test {
     fn tapered_eval_test() {
         let b = Board::from_fen("rrqknnbb/8/8/3K4/8/8/8/RRBBNN1Q w - -".to_string());
         println!("{}", eval_board(&b));
+    }
+
+    #[test]
+    fn king_safety_eval_test() {
+        let b = Board::from_fen("3k4/8/8/7r/3K4/8/8/R7 w - -".to_string());
+        println!("{}", eval_board(&b));
+
+        let b = Board::from_fen("3k4/8/8/5Q2/8/8/7q/3K4 w - -".to_string());
+        println!("{}", eval_board(&b));
+    }
+
+    #[test]
+    fn weird_queen_move() {
+        let b_queen_sac = Board::from_fen("3R4/1b3ppk/p3q2p/8/8/P1N3P1/1PP2PP1/3R2K1 b - - 1 25".to_string());
+        println!("{}", eval_board(&b_queen_sac));
+        let b_rook_take = Board::from_fen("5Nk1/1b2bpp1/p6p/8/8/P1N1P3/1PP3PP/3R2K1 b - - 0 25".to_string());
+        println!("{}", eval_board(&b_rook_take));
+        let b_rook_take_quiescent = Board::from_fen("5bk1/1b3pp1/p6p/8/8/P1N1P3/1PP3PP/3R2K1 w - - 0 26".to_string());
+        println!("{}", eval_board(&b_rook_take_quiescent));
     }
 }
