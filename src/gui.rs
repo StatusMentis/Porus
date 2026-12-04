@@ -1,5 +1,7 @@
 
 use std::env;
+use std::io::Write;
+use std::process::Stdio;
 use std::time::Instant;
 
 #[allow(unused_imports)]
@@ -14,7 +16,8 @@ mod engine;
 
 #[allow(unused_imports)]
 use crate::ai::{guiplayer::GuiPlayer, human::HumanGuiPlayer, minimax::MiniMaxGuiPlayer,
-    negamax::{ABTransGuiPlayer, ABGuiPlayer}, localuci::LocalUciPlayer, iterative_deepening::IterDeepNegamaxPlayer};
+    negamax::{ABTransGuiPlayer, ABGuiPlayer}, localuci::LocalUciPlayer, iterative_deepening::IterDeepNegamaxPlayer,
+    placeholder::PlaceholderPlayer};
 
 use crate::engine::{rules::Rules, board::Board, piece::{Piece, PieceColor}, board_serdes::BoardSerDes};
 
@@ -27,7 +30,75 @@ fn main() {
 const WIDTH: usize = 720;
 const HEIGHT: usize = 720;
 
+// Side panel to the right of the board; the board keeps its WIDTH x HEIGHT size
+const PANEL_WIDTH: usize = 260;
+const WINDOW_WIDTH: usize = WIDTH + PANEL_WIDTH;
+const BOARD_LEFT_X: f32 = -(WINDOW_WIDTH as f32) / 2.0;
+const PANEL_CENTER_X: f32 = BOARD_LEFT_X + WIDTH as f32 + PANEL_WIDTH as f32 / 2.0;
+
+const STOCKFISH_CMD: &str = "stockfish";
+
+// Selection screen layout (nannou coordinates: origin at center, y up)
+const SEL_COLUMN_X: f32 = 180.0;
+const SEL_BUTTON_W: f32 = 300.0;
+const SEL_BUTTON_H: f32 = 48.0;
+const SEL_BUTTON_TOP_Y: f32 = 150.0;
+const SEL_BUTTON_SPACING: f32 = 60.0;
+const SEL_START_Y: f32 = -280.0;
+const SEL_START_W: f32 = 240.0;
+const SEL_START_H: f32 = 60.0;
+
 pub struct GuiBuilder;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlayerType {
+    Human,
+    IterativeDeepening,
+    AlphaBetaTrans,
+    AlphaBeta,
+    Minimax,
+    Stockfish,
+}
+
+impl PlayerType {
+    const ALL: [PlayerType; 6] = [
+        PlayerType::Human,
+        PlayerType::IterativeDeepening,
+        PlayerType::AlphaBetaTrans,
+        PlayerType::AlphaBeta,
+        PlayerType::Minimax,
+        PlayerType::Stockfish,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            PlayerType::Human => "Human",
+            PlayerType::IterativeDeepening => "Iterative Deepening",
+            PlayerType::AlphaBetaTrans => "Alpha-Beta + Trans. Table",
+            PlayerType::AlphaBeta => "Alpha-Beta",
+            PlayerType::Minimax => "Minimax",
+            PlayerType::Stockfish => "Stockfish",
+        }
+    }
+
+    fn create(self) -> Box<dyn GuiPlayer> {
+        match self {
+            PlayerType::Human => Box::new(HumanGuiPlayer::new()),
+            PlayerType::IterativeDeepening => Box::new(IterDeepNegamaxPlayer::new(None, eval_board)),
+            PlayerType::AlphaBetaTrans => Box::new(ABTransGuiPlayer::new()),
+            PlayerType::AlphaBeta => Box::new(ABGuiPlayer::new()),
+            PlayerType::Minimax => Box::new(MiniMaxGuiPlayer::new()),
+            PlayerType::Stockfish => Box::new(LocalUciPlayer::new(STOCKFISH_CMD)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GameState {
+    Selecting,
+    Playing,
+    Done,
+}
 
 struct Model {
     piece_textures: [Option<wgpu::Texture>; 12],
@@ -42,7 +113,11 @@ struct Model {
     move_timer: Instant,
     uci_move_list: Vec<String>,
 
-    game_done: bool,
+    game_state: GameState,
+    result_text: Option<&'static str>,
+    stockfish_available: bool,
+    white_choice: PlayerType,
+    black_choice: PlayerType,
 }
 
 impl GuiBuilder {
@@ -57,7 +132,7 @@ impl GuiBuilder {
     fn model(app: &App) -> Model {
         let _window = app
             .new_window()
-            .size(WIDTH as u32, HEIGHT as u32)
+            .size(WINDOW_WIDTH as u32, HEIGHT as u32)
             .view(Self::view)
             .event(Self::window_event)
             .build()
@@ -77,28 +152,94 @@ impl GuiBuilder {
         }
 
         let _ = MagicBoards::get_magic_boards();
-        let mut m = Model {
+        Model {
             piece_textures,
             board : Board::starting_pos(),
             repetition_table: TranspositionTable::new(0),
-            black_player : Box::new(LocalUciPlayer::new("stockfish")),
-            white_player : Box::new(IterDeepNegamaxPlayer::new(None, eval_board)),
+            // Real players are created once the selection screen is confirmed
+            black_player : Box::new(PlaceholderPlayer::new()),
+            white_player : Box::new(PlaceholderPlayer::new()),
             highlight_info: [false; 64],
-            game_done : false,
 
             w_time: 125000,
             b_time: 125000,
             move_timer: Instant::now(),
             uci_move_list: vec![],
-        };
-        m.white_player.handle_opponent_board_update(&m.board, None);
-                m.white_player.set_player_time(m.w_time);
-        m.black_player.set_player_time(m.b_time);
-        m
+
+            game_state: GameState::Selecting,
+            result_text: None,
+            stockfish_available: Self::is_command_available(STOCKFISH_CMD),
+            white_choice: PlayerType::Human,
+            black_choice: PlayerType::IterativeDeepening,
+        }
+    }
+
+    /// Checks whether a command can be launched by spawning it and immediately telling it to quit.
+    fn is_command_available(cmd: &str) -> bool {
+        let child = std::process::Command::new(cmd)
+            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn();
+        match child {
+            Ok(mut child) => {
+                if let Some(stdin) = child.stdin.as_mut() {
+                    let _ = stdin.write_all(b"quit\n");
+                }
+                // Dropping stdin closes the pipe, so the process exits even if it ignored "quit"
+                drop(child.stdin.take());
+                let _ = child.wait();
+                true
+            },
+            Err(_) => false,
+        }
+    }
+
+    fn is_choice_enabled(model: &Model, player_type: PlayerType) -> bool {
+        player_type != PlayerType::Stockfish || model.stockfish_available
+    }
+
+    fn start_game(model: &mut Model) {
+        model.white_player = model.white_choice.create();
+        model.black_player = model.black_choice.create();
+
+        model.white_player.handle_opponent_board_update(&model.board, None);
+        model.white_player.set_player_time(model.w_time);
+        model.black_player.set_player_time(model.b_time);
+        model.move_timer = Instant::now();
+        model.game_state = GameState::Playing;
+    }
+
+    fn selection_button_pos(column_x: f32, index: usize) -> (f32, f32) {
+        (column_x, SEL_BUTTON_TOP_Y - index as f32 * SEL_BUTTON_SPACING)
+    }
+
+    fn point_in_rect(p: Point2, x: f32, y: f32, w: f32, h: f32) -> bool {
+        (p.x - x).abs() <= w / 2.0 && (p.y - y).abs() <= h / 2.0
+    }
+
+    fn handle_selection_click(model: &mut Model, p: Point2) {
+        for (i, &pt) in PlayerType::ALL.iter().enumerate() {
+            if !Self::is_choice_enabled(model, pt) {
+                continue;
+            }
+            let (wx, wy) = Self::selection_button_pos(-SEL_COLUMN_X, i);
+            if Self::point_in_rect(p, wx, wy, SEL_BUTTON_W, SEL_BUTTON_H) {
+                model.white_choice = pt;
+                return;
+            }
+            let (bx, by) = Self::selection_button_pos(SEL_COLUMN_X, i);
+            if Self::point_in_rect(p, bx, by, SEL_BUTTON_W, SEL_BUTTON_H) {
+                model.black_choice = pt;
+                return;
+            }
+        }
+
+        if Self::point_in_rect(p, 0.0, SEL_START_Y, SEL_START_W, SEL_START_H) {
+            Self::start_game(model);
+        }
     }
 
     fn update(_app: &App, model: &mut Model, _update: Update) {
-        if model.game_done {
+        if model.game_state != GameState::Playing {
             return;
         }
 
@@ -121,6 +262,7 @@ impl GuiBuilder {
                 println!("White moved in {} millis", m_time);
                 if m_time > model.w_time {
                     println!("White timed out!");
+                    model.w_time = 0;
                     Self::handle_game_end(model, 1);
                     return;
                 }
@@ -149,6 +291,7 @@ impl GuiBuilder {
                 println!("Black moved in {} millis", m_time);
                 if m_time > model.b_time {
                     println!("Black timed out!");
+                    model.b_time = 0;
                     Self::handle_game_end(model, -1);
                     return;
                 }
@@ -168,19 +311,22 @@ impl GuiBuilder {
     fn handle_game_end(model: &mut Model, end_val: i8) {
         model.white_player.close();
         model.black_player.close();
-        model.game_done = true;
+        model.game_state = GameState::Done;
         match end_val {
             1 => {
                 println!("Black wins!");
+                model.result_text = Some("Black wins!");
             },
             -1 => {
                 println!("White wins!");
+                model.result_text = Some("White wins!");
             },
             -2 => {
                 println!("Stalemate!");
+                model.result_text = Some("Draw");
             },
             _ => {
-
+                model.result_text = Some("Game over");
             }
         }
         println!("Move sequence:");
@@ -188,14 +334,27 @@ impl GuiBuilder {
     }
 
     fn window_event(app: &App, model: &mut Model, event: WindowEvent) {
-        if model.game_done {
-            return;
+        match model.game_state {
+            GameState::Done => return,
+            GameState::Selecting => {
+                if let MousePressed(MouseButton::Left) = event {
+                    Self::handle_selection_click(model, app.mouse.position());
+                }
+                return;
+            },
+            GameState::Playing => {},
         }
 
         match event {
             MousePressed(_button) => {
-                let click_pos = ((app.mouse.position()[0].floor() as i32 + WIDTH as i32 / 2) * 8 / WIDTH as i32,
-                                    (app.mouse.position()[1].floor() as i32 + HEIGHT as i32 / 2) * 8 / HEIGHT as i32);
+                let mouse = app.mouse.position();
+                let rel_x = mouse.x - BOARD_LEFT_X;
+                let rel_y = mouse.y + HEIGHT as f32 / 2.0;
+                // Ignore clicks outside the board (e.g. on the side panel)
+                if rel_x < 0.0 || rel_x >= WIDTH as f32 || rel_y < 0.0 || rel_y >= HEIGHT as f32 {
+                    return;
+                }
+                let click_pos = ((rel_x as i32) * 8 / WIDTH as i32, (rel_y as i32) * 8 / HEIGHT as i32);
                 let click_loc = (click_pos.1 * 8 + click_pos.0) as u8;
 
                 if model.board.get_player_turn() == PieceColor::White {
@@ -215,26 +374,104 @@ impl GuiBuilder {
 
         let draw = app.draw();
 
-        let sq_width = WIDTH / 8;
-        let sq_height = HEIGHT / 8;
+        if model.game_state == GameState::Selecting {
+            Self::draw_selection(app, model, &draw);
+        } else {
+            Self::draw_board(model, &draw);
+            Self::draw_side_panel(model, &draw);
+        }
+
+        let draw_res = draw.to_frame(app, &frame);
+        if draw_res.is_err() {
+            println!("Draw error");
+        }
+    }
+
+    fn draw_selection(app: &App, model: &Model, draw: &Draw) {
+        let mouse = app.mouse.position();
+
+        draw.text("Select Players")
+            .x_y(0.0, 290.0)
+            .w_h(WIDTH as f32, 50.0)
+            .font_size(36)
+            .color(WHITE);
+
+        for (column_x, title, chosen) in [
+            (-SEL_COLUMN_X, "White", model.white_choice),
+            (SEL_COLUMN_X, "Black", model.black_choice),
+        ] {
+            draw.text(title)
+                .x_y(column_x, 215.0)
+                .w_h(SEL_BUTTON_W, 40.0)
+                .font_size(26)
+                .color(WHITE);
+
+            for (i, &pt) in PlayerType::ALL.iter().enumerate() {
+                let (x, y) = Self::selection_button_pos(column_x, i);
+                let enabled = Self::is_choice_enabled(model, pt);
+                let hovered = Self::point_in_rect(mouse, x, y, SEL_BUTTON_W, SEL_BUTTON_H);
+
+                let (fill, text_color) = if !enabled {
+                    (Self::hsv_from_hex_rgb(0x2a2a2a), Self::hsv_from_hex_rgb(0x6a6a6a))
+                } else if pt == chosen {
+                    (Self::hsv_from_hex_rgb(0xfcba03), Self::hsv_from_hex_rgb(0x1a1a1a))
+                } else if hovered {
+                    (Self::hsv_from_hex_rgb(0x5f5f5f), Self::hsv_from_hex_rgb(0xffffff))
+                } else {
+                    (Self::hsv_from_hex_rgb(0x4a4a4a), Self::hsv_from_hex_rgb(0xffffff))
+                };
+
+                draw.rect().color(fill)
+                    .x_y(x, y)
+                    .w_h(SEL_BUTTON_W, SEL_BUTTON_H);
+
+                let label = if enabled {
+                    pt.label().to_string()
+                } else {
+                    format!("{} (not found)", pt.label())
+                };
+                draw.text(&label)
+                    .x_y(x, y)
+                    .w_h(SEL_BUTTON_W, SEL_BUTTON_H)
+                    .font_size(18)
+                    .color(text_color);
+            }
+        }
+
+        let start_hovered = Self::point_in_rect(mouse, 0.0, SEL_START_Y, SEL_START_W, SEL_START_H);
+        let start_fill = if start_hovered {Self::hsv_from_hex_rgb(0xc8fff0)} else {Self::hsv_from_hex_rgb(0xa3ffe1)};
+        draw.rect().color(start_fill)
+            .x_y(0.0, SEL_START_Y)
+            .w_h(SEL_START_W, SEL_START_H);
+        draw.text("Start Game")
+            .x_y(0.0, SEL_START_Y)
+            .w_h(SEL_START_W, SEL_START_H)
+            .font_size(24)
+            .color(Self::hsv_from_hex_rgb(0x1a1a1a));
+    }
+
+    fn draw_board(model: &Model, draw: &Draw) {
+        let sq_width = (WIDTH / 8) as f32;
+        let sq_height = (HEIGHT / 8) as f32;
         for x in 0..8 {
             for y in 0..8 {
+                let sq_x = BOARD_LEFT_X + sq_width * (x as f32 + 0.5);
+                let sq_y = -(HEIGHT as f32) / 2.0 + sq_height * (y as f32 + 0.5);
+
                 // dark else light
                 let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0x4a4a4a)} else {Self::hsv_from_hex_rgb(0xa3ffe1)};
                 // let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0x4ec200)} else {Self::hsv_from_hex_rgb(0x76fc1c)};
-                
+
                 draw.rect().color(color)
-                    .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
-                        (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
-                    .w_h(sq_width as f32, sq_height as f32);
+                    .x_y(sq_x, sq_y)
+                    .w_h(sq_width, sq_height);
 
                 if model.highlight_info[y * 8 + x] {
                     let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0xfcba03)} else {Self::hsv_from_hex_rgb(0xffd254)};
                     // let color = if x % 2 == y % 2 {Self::hsv_from_hex_rgb(0xd4cd02)} else {Self::hsv_from_hex_rgb(0xfcf51e)};
                     draw.rect().color(color)
-                        .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
-                            (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
-                        .w_h(sq_width as f32, sq_height as f32);
+                        .x_y(sq_x, sq_y)
+                        .w_h(sq_width, sq_height);
                 }
 
                 let p: Piece = model.board.get_piece_at(x, y);
@@ -242,16 +479,85 @@ impl GuiBuilder {
                     continue;
                 }
                 draw.texture(model.piece_textures[p.get_gui_piece_index()].as_ref().unwrap())
-                    .x_y((sq_width * x) as f32 - (WIDTH / 2 - sq_width / 2) as f32,
-                        (sq_height * y) as f32 - (HEIGHT / 2 - sq_height / 2) as f32)
-                    .w_h(0.8 * sq_width as f32, 0.8 * sq_height as f32);
+                    .x_y(sq_x, sq_y)
+                    .w_h(0.8 * sq_width, 0.8 * sq_height);
             }
         }
+    }
 
-        let draw_res = draw.to_frame(app, &frame);
-        if draw_res.is_err() {
-            println!("Draw error");
+    /// Remaining time for a player, counting down live while it is their move.
+    fn displayed_time(model: &Model, color: PieceColor) -> u32 {
+        let base = if color == PieceColor::White {model.w_time} else {model.b_time};
+        if model.game_state == GameState::Playing && model.board.get_player_turn() == color {
+            base.saturating_sub(model.move_timer.elapsed().as_millis() as u32)
+        } else {
+            base
         }
+    }
+
+    fn format_time(millis: u32) -> String {
+        let total_secs = millis / 1000;
+        let tenths = (millis % 1000) / 100;
+        format!("{}:{:02}.{}", total_secs / 60, total_secs % 60, tenths)
+    }
+
+    fn draw_side_panel(model: &Model, draw: &Draw) {
+        let panel_w = PANEL_WIDTH as f32;
+        let card_w = panel_w - 30.0;
+        let card_h = 170.0;
+
+        draw.rect().color(Self::hsv_from_hex_rgb(0x1e1e1e))
+            .x_y(PANEL_CENTER_X, 0.0)
+            .w_h(panel_w, HEIGHT as f32);
+
+        let to_move = model.board.get_player_turn();
+        let playing = model.game_state == GameState::Playing;
+
+        // Black on top, White on bottom, matching the board orientation
+        for (color, title, choice, card_y) in [
+            (PieceColor::Black, "Black", model.black_choice, 200.0),
+            (PieceColor::White, "White", model.white_choice, -200.0),
+        ] {
+            let active = playing && to_move == color;
+            let (fill, text_color) = if active {
+                (Self::hsv_from_hex_rgb(0xfcba03), Self::hsv_from_hex_rgb(0x1a1a1a))
+            } else {
+                (Self::hsv_from_hex_rgb(0x3a3a3a), Self::hsv_from_hex_rgb(0xffffff))
+            };
+
+            draw.rect().color(fill)
+                .x_y(PANEL_CENTER_X, card_y)
+                .w_h(card_w, card_h);
+
+            draw.text(title)
+                .x_y(PANEL_CENTER_X, card_y + 55.0)
+                .w_h(card_w, 34.0)
+                .font_size(24)
+                .color(text_color);
+
+            draw.text(choice.label())
+                .x_y(PANEL_CENTER_X, card_y + 18.0)
+                .w_h(card_w - 10.0, 30.0)
+                .font_size(16)
+                .color(text_color);
+
+            draw.text(&Self::format_time(Self::displayed_time(model, color)))
+                .x_y(PANEL_CENTER_X, card_y - 40.0)
+                .w_h(card_w, 50.0)
+                .font_size(36)
+                .color(text_color);
+        }
+
+        let status = match model.result_text {
+            Some(res) => res,
+            None if to_move == PieceColor::White => "White to move",
+            None => "Black to move",
+        };
+        draw.text(status)
+            .x_y(PANEL_CENTER_X, 0.0)
+            .w_h(card_w, 40.0)
+            .font_size(22)
+            .color(WHITE);
     }
 
     fn hsv_from_hex_rgb(color: u32) -> Hsv {
