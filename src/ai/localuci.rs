@@ -151,8 +151,13 @@ impl GuiPlayer for LocalUciPlayer {
     }
 
     fn close(&mut self) {
-        let _ = self.child_player_process.as_mut().unwrap().stdin.as_mut().unwrap()
-                .write_all("quit\n".as_bytes());
+        // While a search is running the process is owned by the listener thread. In that case,
+        // the process is dropped along with the thread's result once it replies
+        if let Some(child) = self.child_player_process.as_mut() {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all("quit\n".as_bytes());
+            }
+        }
     }
 
     fn set_player_time(&mut self, remaining_time: u32) {
